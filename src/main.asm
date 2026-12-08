@@ -9,15 +9,18 @@ extern cpu_reset
 extern dbg_init, dbg_reset, dbg_step, dbg_toggle, dbg_list, dbg_clear, dbg_history
 extern dbg_run_begin, dbg_check_break, dbg_resume
 extern disasm_one, disasm_list
+extern tui_requested, tui_active, tui_watch, tui_draw, tui_detail, tui_leave
+extern tui_clear_note, tui_set_note, tui_start_note, tui_end_note
 extern v_regs, v_ip, v_flags, v_memory, v_status, v_fault, v_count
 extern program_image, program_size
 extern print_z, print_hex8, print_hex16, print_hex32, read_command, read_hex16
 
 section .rodata
-banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.4.0",10,0
+banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.5.0",10,0
 help_text: db "s = step | r = run | x = reset | m = memory | q = quit",10
            db "d = disassemble IP | u = disassemble address | b = toggle breakpoint",10
-           db "l = list breakpoints | c = clear breakpoints | h = history",10,0
+           db "l = list breakpoints | c = clear breakpoints | h = history",10
+           db "t = dashboard | p = plain mode",10,0
 prompt: db "x86> ",0
 separator: db 10,"------------------------------------------------------------",10,0
 register_names:
@@ -40,7 +43,8 @@ err_modrm: db "unsupported ModR/M extension",10,0
 err_divide: db "divide error (zero divisor or quotient overflow)",10,0
 err_unknown: db "unknown guest fault",10,0
 err_load: db "Error: cannot load a nonempty binary of at most 32768 bytes.",10,0
-usage: db "Usage: ./build/x86studio [program.bin]",10,0
+usage: db "Usage: ./build/x86studio [--tui] [program.bin]",10,0
+tui_arg: db "--tui",0
 limit_text: db "Run budget reached (10000 instructions); execution paused.",10,0
 address_prompt: db "Address (hex 0000-FFFF): ",0
 address_error: db "Invalid address; enter 1-4 hex digits.",10,0
@@ -61,12 +65,27 @@ _start:
     mov rax, [rsp]
     cmp rax, 1
     je use_demo
-    cmp rax, 2
+    mov rdi, [rsp+16]
+    lea rsi, [tui_arg]
+    mov ecx, 6
+    cld
+    repe cmpsb
+    jne plain_args
+    mov byte [tui_requested], 1
+    cmp qword [rsp], 2
+    je use_demo
+    cmp qword [rsp], 3
     jne show_usage
-
-    ; sys_open(argv[1], O_RDONLY, 0)
+    mov r15, [rsp+24]
+    jmp open_program
+plain_args:
+    cmp qword [rsp], 2
+    jne show_usage
+    mov r15, [rsp+16]
+open_program:
+    ; sys_open(path, O_RDONLY, 0)
     mov eax, 2
-    mov rdi, [rsp + 16]
+    mov rdi, r15
     xor esi, esi
     xor edx, edx
     syscall
@@ -137,6 +156,12 @@ initialize:
     lea rsi, [help_text]
     call print_z
 refresh:
+    cmp byte [tui_requested], 0
+    je refresh_plain
+    call tui_draw
+    test eax, eax
+    jnz command_loop
+refresh_plain:
     call show_state
 command_loop:
     lea rsi, [prompt]
@@ -164,16 +189,34 @@ command_loop:
     je do_breakclear
     cmp al, 'h'
     je do_history
+    cmp al, 't'
+    je do_dashboard
+    cmp al, 'p'
+    je do_plain
     test al, al
-    jz command_loop
+    jnz unknown_command
+    cmp byte [tui_active], 0
+    jne refresh
+    jmp command_loop
+unknown_command:
+    call tui_detail
     lea rsi, [help_text]
     call print_z
     jmp command_loop
+do_dashboard:
+    mov byte [tui_requested], 1
+    jmp refresh
+do_plain:
+    call tui_leave
+    mov byte [tui_requested], 0
+    jmp refresh
 do_step:
+    call tui_clear_note
     mov dword [dbg_resume], -1
     call dbg_step
     jmp refresh
 do_disasm:
+    call tui_detail
     movzx edi, word [v_ip]
     call disasm_list
     jmp command_loop
@@ -182,7 +225,9 @@ do_disasm_at:
     call print_z
     call read_hex16
     jc memory_invalid
-    mov edi, eax
+    mov r12d, eax
+    call tui_detail
+    mov edi, r12d
     call disasm_list
     jmp command_loop
 do_breakpoint:
@@ -190,16 +235,27 @@ do_breakpoint:
     call print_z
     call read_hex16
     jc memory_invalid
-    mov edi, eax
+    mov r12d, eax
+    call tui_start_note
+    mov edi, r12d
     call dbg_toggle
-    jmp command_loop
+    cmp byte [tui_active], 0
+    je command_loop
+    call tui_end_note
+    jmp refresh
 do_breaklist:
+    call tui_detail
     call dbg_list
     jmp command_loop
 do_breakclear:
+    call tui_start_note
     call dbg_clear
-    jmp command_loop
+    cmp byte [tui_active], 0
+    je command_loop
+    call tui_end_note
+    jmp refresh
 do_history:
+    call tui_detail
     call dbg_history
     jmp command_loop
 do_memory:
@@ -207,6 +263,12 @@ do_memory:
     call print_z
     call read_hex16
     jc memory_invalid
+    cmp byte [tui_active], 0
+    je memory_plain
+    mov [tui_watch], ax
+    call tui_clear_note
+    jmp refresh
+memory_plain:
     mov r12d, eax
     lea rsi, [mem_text]
     call print_z
@@ -229,30 +291,40 @@ memory_loop:
     jmp command_loop
 memory_invalid:
     lea rsi, [address_error]
+    cmp byte [tui_active], 0
+    je memory_invalid_plain
+    call tui_set_note
+    jmp refresh
+memory_invalid_plain:
     call print_z
     jmp command_loop
 do_reset:
+    call tui_clear_note
     call cpu_reset
     call dbg_reset
     jmp refresh
 do_run:
+    call tui_start_note
     call dbg_run_begin
     mov r14d, RUN_LIMIT
 run_loop:
     cmp byte [v_status], READY
-    jne refresh
+    jne run_done
     call dbg_check_break
     test eax, eax
-    jnz refresh
+    jnz run_done
     call dbg_step
     dec r14d
     jnz run_loop
     cmp byte [v_status], READY
-    jne refresh
+    jne run_done
     lea rsi, [limit_text]
     call print_z
+run_done:
+    call tui_end_note
     jmp refresh
 exit_ok:
+    call tui_leave
     lea rsi, [bye]
     call print_z
     xor edi, edi

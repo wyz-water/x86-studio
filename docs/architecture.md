@@ -1,4 +1,4 @@
-# x86 Studio — v0.4.0 架构设计
+# x86 Studio — v0.5.0 架构设计
 
 ## 1. 边界
 
@@ -23,6 +23,8 @@ flowchart TD
     H --> I[Write back and update flags]
     I --> D
     D --> J[Terminal I/O: io.asm]
+    D --> K[ANSI dashboard: tui.asm]
+    K --> J
 ```
 
 | 文件 | 责任 |
@@ -32,7 +34,8 @@ flowchart TD
 | `main.asm` | 入口、加载、命令分派、状态与内存查看 |
 | `debugger.asm` | 地址断点、运行恢复、包装 cpu_step、32 项执行历史 |
 | `disasm.asm` | 独立只读机器码反汇编、指令与操作数格式化 |
-| `io.asm` | Linux 系统调用、十六进制格式化、命令/地址输入 |
+| `io.asm` | Linux 系统调用、十六进制格式化、有界输出捕获、命令/地址输入 |
+| `tui.asm` | ANSI 分区仪表盘、寄存器高亮、内存监视和历史摘要 |
 | `constants.inc` | 寄存器编号、容量、状态与标志掩码 |
 
 ## 3. 寄存器和状态
@@ -118,4 +121,4 @@ READY / HALTED / FAULT 三种状态，故障码区分 opcode、取指、未支�
 
 ## 9. 后续接口
 
-v0.3.0 已新增 `build/x86asm`：详见 [自研汇编器设计与语法](assembler.md)。宿主源码仍由 NASM 构建，客体源代码可由自研汇编器独立生成二进制，不需要调用外部 NASM。模拟器 `build/x86studio` 的二进制加载接口保持不变。v0.4.0 已新增只读反汇编、软件地址断点与环形执行历史。反汇编器采用独立表驱动译码，支持当前 CPU 的编码子集；调试器包装 cpu_step，保持 CPU 核心不变。详见 [调试器设计](debugger.md)。13 组新增测试与原三套测试均在等价 GNU 汇编构建中通过，仍需原生 NASM 验收。v0.5.0 计划构建 ANSI 分区 TUI。
+v0.3.0 已新增 `build/x86asm`：详见 [自研汇编器设计与语法](assembler.md)。宿主源码仍由 NASM 构建，客体源代码可由自研汇编器独立生成二进制，不需要调用外部 NASM。模拟器 `build/x86studio` 的二进制加载接口保持不变。v0.4.0 已新增只读反汇编、软件地址断点与环形执行历史。反汇编器采用独立表驱动译码，支持当前 CPU 的编码子集；调试器包装 cpu_step，保持 CPU 核心不变。详见 [调试器设计](debugger.md)。13 组新增测试与原三套测试均在等价 GNU 汇编构建中通过，仍需原生 NASM 验收。v0.5.0 已增加可选 ANSI 分区 TUI（`--tui`），读取同一虚拟 CPU 与调试历史，普通模式保持兼容。详见 [TUI 设计](tui.md)。

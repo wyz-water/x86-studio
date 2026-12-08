@@ -2,6 +2,7 @@
 bits 64
 default rel
 global print_z, print_hex8, print_hex16, print_hex32, read_command, read_hex16
+global print_span, capture_start, capture_end
 
 section .rodata
 hex_digits: db "0123456789ABCDEF"
@@ -9,6 +10,11 @@ section .bss
 hex_buffer: resb 8
 input_byte: resb 1
 command:    resb 1
+; Bounded output capture for the TUI (never used for terminal input).
+capture_on: resb 1
+alignb 8
+capture_len: resd 1
+capture_buf: resb 512
 
 section .text
 ; RSI points to a NUL-terminated string. Clobbers caller-saved registers.
@@ -20,9 +26,38 @@ str_len:
     inc rdx
     jmp str_len
 write_stdout:
+print_span:
+    cmp byte [capture_on], 0
+    jne capture_write
     mov eax, 1
     mov edi, 1
     syscall
+    ret
+
+; Capture up to 511 bytes, keeping a trailing NUL. Non-nesting API.
+capture_start:
+    mov byte [capture_on], 1
+    mov dword [capture_len], 0
+    mov byte [capture_buf], 0
+    ret
+capture_end:
+    mov byte [capture_on], 0
+    lea rsi, [capture_buf]
+    mov edx, [capture_len]
+    ret
+capture_write:
+    mov ecx, [capture_len]
+    mov eax, 511
+    sub eax, ecx
+    cmp edx, eax
+    cmova edx, eax
+    lea rdi, [capture_buf]
+    add rdi, rcx
+    add [capture_len], edx
+    mov ecx, edx
+    cld
+    rep movsb
+    mov byte [rdi], 0
     ret
 
 print_hex8:

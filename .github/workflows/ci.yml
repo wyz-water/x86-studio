@@ -9,6 +9,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install assembler
-        run: sudo apt-get update && sudo apt-get install -y nasm binutils make
+        run: sudo apt-get update && sudo apt-get install -y nasm binutils make util-linux
       - name: Build and smoke test
         run: make test

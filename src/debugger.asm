@@ -4,6 +4,7 @@ default rel
 %include "constants.inc"
 global dbg_init, dbg_reset, dbg_step, dbg_toggle, dbg_list, dbg_clear, dbg_history
 global dbg_run_begin, dbg_check_break, dbg_resume
+global dbg_recent, dbg_has_breakpoint, break_count
 extern cpu_step, v_regs, v_flags, v_ip, v_memory, v_status, v_fault, v_count, program_size
 extern print_z, print_hex8, print_hex16, print_hex32
 %define HISTORY_CAP 32
@@ -211,6 +212,31 @@ dbg_step_execute:
 dbg_step_done:
     pop r12
 dbg_step_inactive:
+    ret
+
+; Read-only UI query: EDI=age (0 newest), RAX=record pointer or zero.
+dbg_recent:
+    xor eax, eax
+    cmp edi, [history_size]
+    jae dbg_recent_done
+    mov eax, [history_head]
+    dec eax
+    sub eax, edi
+    and eax, HISTORY_CAP-1
+    shl eax, 6
+    lea rdx, [history]
+    add rax, rdx
+dbg_recent_done:
+    ret
+
+; Read-only UI query: EDI=guest offset, EAX=0 or 1.
+dbg_has_breakpoint:
+    xor eax, eax
+    cmp edi, [program_size]
+    jae dbg_has_bp_done
+    lea rdx, [breakpoints]
+    movzx eax, byte [rdx+rdi]
+dbg_has_bp_done:
     ret
 
 dbg_history:

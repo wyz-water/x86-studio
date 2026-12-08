@@ -2,24 +2,35 @@
 
 **基于 x86 汇编语言的虚拟处理器与可视化调试系统**
 
-> 汇编语言课程设计 · v0.4.0 — 反汇编、断点与执行历史
+> 汇编语言课程设计 · v0.5.0 — 彩色可视化调试仪表盘
 
-x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级模拟器和独立的两遍扫描汇编器 `x86asm`，并提供机器码反汇编、客体断点和执行历史。宿主为 x86-64 Linux（或 Windows WSL2）。客体机器码由模拟器逐条取指、译码和执行，不作为宿主本机代码运行。
+x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级模拟器和独立的两遍扫描汇编器 `x86asm`，并提供机器码反汇编、客体断点、执行历史及彩色 ANSI 终端仪表盘。宿主为 x86-64 Linux（或 Windows WSL2）。客体机器码由模拟器逐条取指、译码和执行，不作为宿主本机代码运行。
 
 ## 快速开始
 
 ```bash
 sudo apt update
-sudo apt install nasm binutils make gdb git
+sudo apt install nasm binutils make gdb git util-linux
 make
-./build/x86studio
+./build/x86studio --tui
 ```
 
 VS Code 可安装微软 WSL 扩展，在 WSL 环境打开本项目并使用内置终端运行这些命令。`make` 会构建 `build/x86studio`（虚拟 CPU）和 `build/x86asm`（自研汇编器）两个 ELF64 宿主程序，并保留用 NASM 构建的 `build/examples/` 客体示例作为独立对照。`make self-examples` 则用自研汇编器生成 `build/self/` 下的示例机器码。项目不依赖 C、Python 或 JavaScript 运行库；Makefile、Shell 测试和 CI 只参与构建验证。
 
-## 使用方法
+## 彩色仪表盘（v0.5.0）
 
-无参数启动时加载内置循环求和程序（1 到 5，结果 15）。也可传入非空、最大 32768 字节的裸机器码文件：
+```bash
+./build/x86studio --tui
+./build/x86studio --tui build/examples/memory.bin
+```
+
+建议将 VS Code 终端面板拉大到至少 **80 列 × 24 行**。仪表盘使用 ANSI 控制序列分区绘制，显示当前 IP 反汇编、断点标记、16/8 位寄存器、FLAGS、32 字节内存监视、栈顶和最新两条执行记录。黄色 `*` 标识最近一次执行尝试改变的寄存器或 FLAGS；`>` 为下一条指令，红色 `*` 为断点。
+
+启动后输入 `b`、`0006`、`r`、`s`（每项回车）体验断点和寄存器高亮。`m` 后输入地址可切换内存监视区域。`d/u/h/l` 打开详细文本视图，`t` 回到仪表盘，`p` 返回普通模式；窗口过小时自动回退。所有命令仍需按 Enter，无 raw 模式或功能键依赖。详见 [彩色终端界面设计](docs/tui.md)。
+
+## 普通模式使用方法
+
+执行 `./build/x86studio` 可进入原有纯文本模式。无客体程序参数时加载内置循环求和程序（1 到 5，结果 15）。也可传入非空、最大 32768 字节的裸机器码文件：
 
 ```bash
 ./build/x86studio build/examples/memory.bin
@@ -37,6 +48,8 @@ VS Code 可安装微软 WSL 扩展，在 WSL 环境打开本项目并使用内�
 | `l` | 列出断点 |
 | `c` | 清除所有断点 |
 | `h` | 查看最近 32 次执行尝试的历史 |
+| `t` | 请求/刷新彩色仪表盘 |
+| `p` | 返回普通文本模式 |
 | `q` | 退出 |
 
 每条命令按 Enter 确认。`m` 后另起一行输入地址，例如 `2000`，不加 `0x`。地址及内存数据均为十六进制。查看跨越 FFFFh 的内存时按 16 位地址回绕。内存查看不会改变客体状态。
@@ -126,7 +139,8 @@ nasm -f bin examples/factorial.asm -o build/factorial-nasm.bin
 - [x] 自研反汇编：地址、机器码、助记符、寄存器/内存/立即数操作数
 - [x] 32 项环形执行历史，寄存器与 FLAGS 变化、故障记录
 - [x] 13 组调试器回归测试
-- [ ] 彩色分区 TUI
+- [x] 彩色分区 TUI（--tui、t/p 切换、寄存器变化高亮、32 字节监视、最近两条执行记录）
+- [x] 10 组伪终端及回退测试
 - [ ] 分段内存、中断、移位和有符号乘除法等可选扩展
 
 ### 指令支持范围
@@ -161,6 +175,7 @@ PASS: all smoke tests
 PASS: all 23 extended instruction tests
 PASS: all 37 assembler tests
 PASS: all 13 debugger test groups
+PASS: all 10 TUI test groups
 ```
 
 空文件和超大文件会被测试脚本故意传入，测试现在捕获并检查预期错误信息。扩展测试覆盖高低字节别名、溢出和进位、全部有效地址组合、正负位移、小端序跨界写入、立即数、逻辑和乘除法、除法故障、子程序、循环、跳转、截断指令、内存查看及新增示例。
@@ -169,7 +184,9 @@ PASS: all 13 debugger test groups
 
 `tests/debugger.sh` 新增 13 组调试器用例，覆盖反汇编、断点恢复、历史回绕、故障、越界、内存寻址、16 种 Jcc 和自修改代码。
 
-**验证说明：** 本版本基于 v0.3.0 发布包，原 CPU、汇编器和 I/O 源码保持不变。当前生成环境缺少 NASM，使用临时转换的 GNU assembler Intel 语法宿主源码及对照客体示例进行构建验证，四套测试全部通过。未在本环境执行原始 NASM 或远程 GitHub Actions，也未获知 v0.3.0 是否已在用户本地验收；请在 WSL 执行 `make clean && make test` 确认原始 NASM 源码。
+新增 `tests/tui.sh`，使用 util-linux 的 `script` 与标准 Linux `stty`、`timeout` 验证伪终端中的真实 ANSI 输出、断点、单步、寄存器及标志位高亮、内存监视、回绕、故障、运行预算、模式切换和小窗口/非终端回退。
+
+**验证说明：** 本版本基于 v0.4.0 发布包，CPU、汇编器、反汇编器及原四套测试源码保持不变。当前生成环境缺少 NASM，使用临时 GNU assembler Intel 语法等价构建验证五套测试均通过。已检查 80×24 伪终端中的断点、单步与结束布局；原始 NASM 源码仍需在 WSL 执行 `make clean && make test` 验证，尚未查看用户实际 VS Code 主题。
 
 宿主源码调试：
 
@@ -196,7 +213,8 @@ x86-studio/
 ├── docs/
 │   ├── architecture.md
 │   ├── assembler.md
-│   └── debugger.md
+│   ├── debugger.md
+│   └── tui.md
 ├── examples/
 │   ├── branch.asm
 │   ├── flags.asm
@@ -211,17 +229,19 @@ x86-studio/
 │   ├── debugger.asm
 │   ├── disasm.asm
 │   ├── io.asm
-│   └── main.asm
+│   ├── main.asm
+│   └── tui.asm
 └── tests/
     ├── smoke.sh
     ├── extended.sh
     ├── assembler.sh
-    └── debugger.sh
+    ├── debugger.sh
+    └── tui.sh
 ```
 
 ## 版本路线
 
-v0.1.0：基础 CPU；v0.2.0：扩展指令、寻址与内存检查；v0.3.0：自研汇编器；v0.4.0：反汇编和断点；v0.5.0：TUI；v1.0.0：课设交付。
+v0.1.0：基础 CPU；v0.2.0：扩展指令、寻址与内存检查；v0.3.0：自研汇编器；v0.4.0：反汇编和断点；v0.5.0：彩色 TUI；v1.0.0：课设交付。
 
 ## 参考资料
 
