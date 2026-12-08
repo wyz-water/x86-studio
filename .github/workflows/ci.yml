@@ -12,3 +12,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y nasm binutils make util-linux
       - name: Build and smoke test
         run: make test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Desktop adapter integration tests (no Electron download)
+        run: node --test desktop/bridge.test.cjs

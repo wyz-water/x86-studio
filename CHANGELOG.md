@@ -72,3 +72,10 @@
 ## v0.1.0
 
 - 初始虚拟 CPU、64 KiB 平坦内存、基础 16 位指令、加载、单步/连续运行、复位、初始回归测试。
+
+## v0.10.0 — Local desktop workbench
+
+- Add Electron desktop client using local child-process stdin/stdout, no HTTP service.
+- Add opt-in plain debugger framing (`--desktop-bridge`) in `main.asm`; preserve normal CLI and TUI behavior.
+- Source editing, file dialogs, actual assembly and execution, register/flag and memory views, graphical breakpoints, reverse, watchpoints, keyboard/display, call frames and trace export.
+- Keep v0.9.0 core version and fixed built-in-example tests; desktop uses its own version.

@@ -33,6 +33,9 @@ step_target_text: db "Step target reached.",10,0
 step_unavailable: db "No active tracked near-call frame (or tracking lost).",10,0
 step_tracking_lost: db "Call tracking lost; advanced run paused.",10,0
 prompt: db "x86> ",0
+; Explicit frame boundary for the local desktop adapter (opt-in only).
+bridge_marker: db 30,"X86-READY",31,0
+bridge_arg: db "--desktop-bridge",0
 separator: db 10,"------------------------------------------------------------",10,0
 register_names:
     db "AX=",0,"CX=",0,"DX=",0,"BX=",0
@@ -82,6 +85,7 @@ demo_end:
 section .bss
 extra_byte: resb 1
 start_ide: resb 1
+bridge_mode: resb 1
 alignb 4
 run_target_depth: resd 1
 
@@ -110,6 +114,11 @@ arg_loop:
     call arg_equal
     test eax, eax
     jnz arg_ide
+    mov rdi, [r13]
+    lea rsi, [bridge_arg]
+    call arg_equal
+    test eax, eax
+    jnz arg_bridge
     mov rax, [r13]
     cmp byte [rax], '-'
     je show_usage
@@ -132,11 +141,24 @@ arg_ide:
     jne show_usage
     mov byte [start_ide], 1
     jmp arg_next
+arg_bridge:
+    cmp byte [bridge_mode], 0
+    jne show_usage
+    mov byte [bridge_mode], 1
+    jmp arg_next
 arg_next:
     add r13, 8
     dec r12
     jmp arg_loop
 args_done:
+    ; Desktop protocol is deliberately restricted to the plain debugger.
+    cmp byte [bridge_mode], 0
+    je args_mode_ok
+    cmp byte [start_ide], 0
+    jne show_usage
+    cmp byte [tui_requested], 0
+    jne show_usage
+args_mode_ok:
     test r15, r15
     jz use_demo
     jmp open_program
@@ -241,6 +263,11 @@ refresh_plain:
 command_loop:
     lea rsi, [prompt]
     call print_z
+    cmp byte [bridge_mode], 0
+    je command_read
+    lea rsi, [bridge_marker]
+    call print_z
+command_read:
     call read_command
     cmp al, 'q'
     je exit_ok

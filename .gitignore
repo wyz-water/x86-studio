@@ -8,3 +8,7 @@
 .idea/
 .DS_Store
 Thumbs.db
+
+# Desktop dependencies
+/desktop/node_modules/
+/desktop/dist/

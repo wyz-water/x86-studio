@@ -2,7 +2,7 @@
 
 **基于 x86 汇编语言的虚拟处理器与可视化调试系统**
 
-> 汇编语言课程设计 · v0.9.0 — 高级调试与逆向执行
+> 汇编语言课程设计 · v0.10.0 — 桌面可视化工作台（核心 v0.9.0）
 
 x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级模拟器、共享的两遍扫描汇编器 `x86asm` 和一体化源码编辑/构建/调试环境，并提供机器码反汇编、客体断点、执行历史及彩色 ANSI 终端仪表盘、教学型 BIOS/DOS 中断与虚拟外设。宿主为 x86-64 Linux（或 Windows WSL2）。客体机器码由模拟器逐条取指、译码和执行，不作为宿主本机代码运行。
 
@@ -15,7 +15,7 @@ make
 ./build/x86studio --ide --tui --segmented
 ```
 
-VS Code 可安装微软 WSL 扩展，在 WSL 环境打开本项目并使用内置终端运行这些命令。`make` 会构建 `build/x86studio`（虚拟 CPU）和 `build/x86asm`（自研汇编器）两个 ELF64 宿主程序，并保留用 NASM 构建的 `build/examples/` 客体示例作为独立对照。`make self-examples` 则用自研汇编器生成 `build/self/` 下的示例机器码。项目不依赖 C、Python 或 JavaScript 运行库；Makefile、Shell 测试和 CI 只参与构建验证。
+VS Code 可安装微软 WSL 扩展，在 WSL 环境打开本项目并使用内置终端运行这些命令。`make` 会构建 `build/x86studio`（虚拟 CPU）和 `build/x86asm`（自研汇编器）两个 ELF64 宿主程序，并保留用 NASM 构建的 `build/examples/` 客体示例作为独立对照。`make self-examples` 则用自研汇编器生成 `build/self/` 下的示例机器码。纯汇编核心不依赖 C、Python 或 JavaScript 运行库；可选桌面客户端使用 Electron。Makefile、Shell 测试和 CI 只参与构建验证。
 
 ## v0.9.0：高级调试与逆向执行
 
@@ -376,3 +376,7 @@ v0.1.0：基础 CPU；v0.2.0：扩展指令、寻址与内存检查；v0.3.0：�
 
 - [Intel Software Developer Manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)
 - [NASM Documentation](https://www.nasm.us/doc/)
+
+## v0.10.0：桌面可视化工作台（新增）
+
+不需要 HTTP 后端、数据库或服务器。Windows 安装 Node.js LTS 后，在项目根目录双击 `launch-desktop.cmd`（首次需要网络安装 Electron），或在 Windows CMD 执行 `cd desktop`、`npm install`、`npm start`。前端通过本地 stdin/stdout 调用 WSL 中原有汇编核心，支持源码编辑、自研汇编、真实运行、单步、回退、断点、内存与寄存器编辑、虚拟屏幕及键盘。原纯汇编命令行/TUI/IDE 保持不变。详见 [桌面前端使用手册](docs/desktop.md)。核心版本 v0.9.0，桌面客户端 v0.10.0。
