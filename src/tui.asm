@@ -22,8 +22,8 @@ red: db 27,"[1;31m",0
 green: db 27,"[1;32m",0
 nl: db 10,0
 bar: db "-------------------------------------------------------------------------------",0
-app_title: db "x86 STUDIO / v0.7.0 / 8086 DEBUGGER",0
-keys: db "r Run s Step x Reset b Break m Mem w Phys h Trace k Keys v Screen q Quit",0
+app_title: db "x86 STUDIO / v0.8.0 / 8086 DEBUGGER",0
+keys: db "r Run s Step x Reset b Break m Mem w Phys h Trace i IDE v Screen q Quit",0
 code_head: db "01  DISASSEMBLY / from IP",0
 reg_head: db "02  REGISTERS (* changed)",0
 legend: db "> next   * breakpoint   d: full code",0

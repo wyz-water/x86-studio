@@ -1,12 +1,12 @@
 NASM ?= nasm
 LD ?= ld
 BUILD := build
-SOURCES := src/main.asm src/cpu.asm src/io.asm src/disasm.asm src/debugger.asm src/tui.asm src/devices.asm
+SOURCES := src/main.asm src/cpu.asm src/io.asm src/disasm.asm src/debugger.asm src/tui.asm src/devices.asm src/ide.asm src/assembler.asm
 OBJECTS := $(patsubst src/%.asm,$(BUILD)/%.o,$(SOURCES))
 EXAMPLES := $(patsubst examples/%.asm,$(BUILD)/examples/%.bin,$(wildcard examples/*.asm))
 SELF_EXAMPLES := $(patsubst examples/%.asm,$(BUILD)/self/%.bin,$(wildcard examples/*.asm))
 
-.PHONY: all examples self-examples run test clean
+.PHONY: all examples self-examples run ide test clean
 all: $(BUILD)/x86studio $(BUILD)/x86asm examples
 
 $(BUILD)/%.o: src/%.asm src/constants.inc
@@ -16,7 +16,9 @@ $(BUILD)/%.o: src/%.asm src/constants.inc
 $(BUILD)/x86studio: $(OBJECTS)
 	$(LD) -o $@ $^
 
-$(BUILD)/x86asm: $(BUILD)/assembler.o
+$(BUILD)/ide.o: $(wildcard examples/*.asm)
+
+$(BUILD)/x86asm: $(BUILD)/assembler_entry.o $(BUILD)/assembler.o
 	$(LD) -o $@ $^
 
 $(BUILD)/self/%.bin: examples/%.asm $(BUILD)/x86asm
@@ -34,6 +36,9 @@ self-examples: $(SELF_EXAMPLES)
 run: all
 	./$(BUILD)/x86studio
 
+ide: all
+	./$(BUILD)/x86studio --ide --tui --segmented
+
 test: all self-examples
 	sh tests/smoke.sh
 	sh tests/extended.sh
@@ -42,6 +47,7 @@ test: all self-examples
 	sh tests/tui.sh
 	sh tests/segmented.sh
 	sh tests/devices.sh
+	sh tests/ide.sh
 
 clean:
 	rm -rf $(BUILD)

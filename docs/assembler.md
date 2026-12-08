@@ -1,8 +1,8 @@
-# x86asm 自研汇编器设计与语法（v0.7.0）
+# x86asm 自研汇编器设计与语法（v0.8.0）
 
 ## 1. 设计目标与边界
 
-`src/assembler.asm` 是独立的 x86-64 Linux ELF64 程序，使用 NASM 构建，通过 Linux syscall 读写文件。它自身负责解析 8086 子集的源代码、查找符号、生成真实机器码，不调用 NASM 进程或其他高级语言程序。生成的 `.bin` 是客体代码，由 `x86studio` 软件模拟执行，不能直接作为 Linux 可执行程序运行。
+`src/assembler.asm` 是共享的 x86-64 汇编器模块，独立 CLI 通过 `src/assembler_entry.asm` 的 ELF64 入口和 Linux syscall 读写文件；IDE 直接调用同一模块。它自身负责解析 8086 子集的源代码、查找符号、生成真实机器码，不调用 NASM 进程或其他高级语言程序。生成的 `.bin` 是客体代码，由 `x86studio` 软件模拟执行，不能直接作为 Linux 可执行程序运行。
 
 ```bash
 make
@@ -105,3 +105,7 @@ done:  hlt
 ## v0.7.0 补充
 
 `int 10h` 发出 `CD 10`，中断向量须为 0–255 的立即数。单字符字面量可用作数值操作数或 DB/DW（例如 `mov al,'H'` → `B0 48`），不支持多字符字符串与转义。详细服务语义见 [虚拟外设](devices.md)，专项测试见 `tests/devices.sh`。
+
+## v0.8.0：内置汇编器 API
+
+`assemble_buffer` 接收源码地址和长度，返回机器码或诊断行号，不退出进程。每次构建重新初始化符号表。参见 [IDE 设计](ide.md)。

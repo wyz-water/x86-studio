@@ -2,9 +2,9 @@
 
 **基于 x86 汇编语言的虚拟处理器与可视化调试系统**
 
-> 汇编语言课程设计 · v0.7.0 — 虚拟中断、屏幕与键盘
+> 汇编语言课程设计 · v0.8.0 — 一体化汇编开发环境
 
-x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级模拟器和独立的两遍扫描汇编器 `x86asm`，并提供机器码反汇编、客体断点、执行历史及彩色 ANSI 终端仪表盘、教学型 BIOS/DOS 中断与虚拟外设。宿主为 x86-64 Linux（或 Windows WSL2）。客体机器码由模拟器逐条取指、译码和执行，不作为宿主本机代码运行。
+x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级模拟器、共享的两遍扫描汇编器 `x86asm` 和一体化源码编辑/构建/调试环境，并提供机器码反汇编、客体断点、执行历史及彩色 ANSI 终端仪表盘、教学型 BIOS/DOS 中断与虚拟外设。宿主为 x86-64 Linux（或 Windows WSL2）。客体机器码由模拟器逐条取指、译码和执行，不作为宿主本机代码运行。
 
 ## 快速开始
 
@@ -12,10 +12,33 @@ x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级�
 sudo apt update
 sudo apt install nasm binutils make gdb git util-linux
 make
-./build/x86studio --tui
+./build/x86studio --ide --tui --segmented
 ```
 
 VS Code 可安装微软 WSL 扩展，在 WSL 环境打开本项目并使用内置终端运行这些命令。`make` 会构建 `build/x86studio`（虚拟 CPU）和 `build/x86asm`（自研汇编器）两个 ELF64 宿主程序，并保留用 NASM 构建的 `build/examples/` 客体示例作为独立对照。`make self-examples` 则用自研汇编器生成 `build/self/` 下的示例机器码。项目不依赖 C、Python 或 JavaScript 运行库；Makefile、Shell 测试和 CI 只参与构建验证。
+
+## v0.8.0：一体化汇编 IDE
+
+无需退出调试器或手动调用 `x86asm`，即可在纯汇编软件内部完成源码编辑、汇编、机器码预览与导出、加载、运行和调试。
+
+```bash
+./build/x86studio --ide --tui --segmented
+```
+
+输入 `a`，粘贴如下示例（`.end` 是编辑器结束命令）：
+
+```text
+bits 16
+mov ax,5
+mov bx,3
+add ax,bx
+hlt
+.end
+```
+
+依次输入 `b`（汇编）、`m`（机器码）、`g`（加载并调试），进入仪表盘后输入 `r`，结果 AX=0008h。调试器输入 `i` 回到源代码工作区；输入 `f` 选择 13 个内置示例；`s` 保存源码，`z` 导出完整机器码。IDE 中 `q` 返回调试器，调试器中 `q` 退出（未保存源码需确认）。
+
+共享的 `assemble_buffer` API 直接调用原来的两遍扫描编码器，汇编错误返回行号和诊断而非退出进程；成功加载新程序会重置 CPU、断点、历史、外设和内存监视。编辑与客体执行相互独立。编辑器为行式菜单，不是全屏编辑器；暂仅支持 ASCII、256 KiB 源码以及 32 KiB 客体输出。详见 [IDE 使用手册与技术设计](docs/ide.md)。
 
 ## 彩色仪表盘
 
@@ -95,6 +118,7 @@ make self-examples
 | `p` | 返回普通文本模式 |
 | `k` | 输入一行 ASCII 到客体键盘 FIFO（末尾附 CR） |
 | `v` | 查看完整虚拟文本屏幕、光标位置及队列长度 |
+| `i` | 进入集成源码工作区 |
 | `q` | 退出 |
 
 每条命令按 Enter 确认。`m` 后另起一行输入地址，例如 `2000`，不加 `0x`。地址及内存数据均为十六进制。`m` 的偏移跨越 FFFFh 时按 16 位回绕，`w` 跨越 FFFFFh 时按 20 位回绕。内存查看不会改变客体状态。
@@ -191,6 +215,8 @@ nasm -f bin examples/factorial.asm -o build/factorial-nasm.bin
 - [x] INT 10h/16h/20h/21h 教学服务、80×25 屏幕、256 字节键盘 FIFO、WAIT_INPUT 与客体退出码
 - [x] 单 ASCII 字符字面量及 INT 机器码生成/反汇编
 - [x] 33 组虚拟设备专项测试
+- [x] 内置源码编辑器、13 个内嵌示例、直接调用汇编器和一体化加载调试
+- [x] 13 组 IDE 集成测试
 
 ### 指令支持范围
 
@@ -232,6 +258,7 @@ PASS: all 13 debugger test groups
 PASS: all 10 TUI test groups
 PASS: all 41 segmented/extended ISA test groups
 PASS: all 33 virtual device test groups
+PASS: all 13 IDE test groups
 ```
 
 空文件和超大文件会被测试脚本故意传入，测试现在捕获并检查预期错误信息。扩展测试覆盖高低字节别名、溢出和进位、全部有效地址组合、正负位移、小端序跨界写入、立即数、逻辑和乘除法、除法故障、子程序、循环、跳转、截断指令、内存查看及新增示例。
@@ -246,7 +273,9 @@ PASS: all 33 virtual device test groups
 
 `tests/devices.sh` 增加 33 组测试，覆盖虚拟屏幕、键盘、等待与恢复、退出码、FIFO 边界和复位、字符字面量、分段字符串、服务异常及 TUI。
 
-**验证说明：** 本版基于 v0.6.0 发布包，当前生成环境未安装 NASM。使用临时 GNU assembler Intel 语法转换后的等价宿主构建、独立 GNU 16 位客体汇编与自研汇编器通过全部七套测试。原 NASM 源码尚需在 WSL/CI 执行 `make clean && make test` 原生验收。
+`tests/ide.sh` 增加 13 组端到端测试，验证内置与独立汇编器结果一致、语法错误恢复、文件与容量边界、嵌入示例、客体隔离、虚拟设备和 TUI 切换。
+
+**验证说明：** 本版基于 v0.7.0 发布包，当前生成环境未安装 NASM。使用临时 GNU assembler Intel 语法转换后的等价宿主构建、独立 GNU 16 位客体汇编与自研汇编器通过全部八套测试（170 组专项测试，另有基础冒烟测试）。原 NASM 源码尚需在 WSL/CI 执行 `make clean && make test` 原生验收。
 
 宿主源码调试：
 
@@ -276,7 +305,8 @@ x86-studio/
 │   ├── debugger.md
 │   ├── tui.md
 │   ├── segmented.md
-│   └── devices.md
+│   ├── devices.md
+│   └── ide.md
 ├── examples/
 │   ├── branch.asm
 │   ├── flags.asm
@@ -293,6 +323,8 @@ x86-studio/
 │   └── keyboard.asm
 ├── src/
 │   ├── assembler.asm
+│   ├── assembler_entry.asm
+│   ├── ide.asm
 │   ├── constants.inc
 │   ├── cpu.asm
 │   ├── debugger.asm
@@ -308,7 +340,8 @@ x86-studio/
     ├── debugger.sh
     ├── tui.sh
     ├── segmented.sh
-    └── devices.sh
+    ├── devices.sh
+    └── ide.sh
 ```
 
 ## 版本路线

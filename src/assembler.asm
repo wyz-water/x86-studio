@@ -4,7 +4,7 @@
 ; Internal routines use an explicit small state block, no heap allocation.
 bits 64
 default rel
-global _start
+global assembler_cli, assemble_buffer
 
 %define SOURCE_MAX 262144
 %define CODE_MAX 32768
@@ -116,9 +116,12 @@ branch_width: resd 1
 branch_target: resd 1
 error_text: resq 1
 decimal_buf: resb 16
+alignb 8
+lib_rsp: resq 1
+lib_active: resb 1
 
 section .text
-_start:
+assembler_cli:
     cld
     cmp qword [rsp], 3
     jne fail_usage
@@ -183,17 +186,7 @@ read_done:
 source_valid:
     lea rax, [source]
     mov byte [rax+r13], 0
-    mov dword [pass_no], 1
-    call assemble_pass
-    mov eax, [pc]
-    test eax, eax
-    jz fail_size
-    mov [first_size], eax
-    mov dword [pass_no], 2
-    call assemble_pass
-    mov eax, [pc]
-    cmp eax, [first_size]
-    jne fail_pass
+    call assemble_core
     ; Only touch output after both passes have succeeded.
     mov eax, 2
     mov rdi, [out_path]
@@ -253,6 +246,78 @@ write_done:
     call print_string
     xor edi, edi
     jmp exit_program
+
+ ; Public in-process API: RDI=source bytes, ESI=length (<=256 KiB).
+; Returns EAX=0, RSI=borrowed code pointer, EDX=length on success;
+; EAX=1, RSI=diagnostic string, EDX=1-based line (0 for invalid buffer).
+; No syscalls in this path. Non-reentrant; code valid until the next call.
+; Parser failures unwind to the saved API frame, not the Linux exit path.
+assemble_buffer:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov [lib_rsp], rsp
+    mov byte [lib_active], 1
+    cld
+    cmp esi, SOURCE_MAX
+    ja lib_invalid
+    mov r13d, esi
+    mov rsi, rdi
+    lea rdi, [source]
+    mov ecx, r13d
+    rep movsb
+    mov byte [rdi], 0
+    lea rdi, [source]
+    mov ecx, r13d
+    xor eax, eax
+    test ecx, ecx
+    jz lib_valid
+    repne scasb
+    je lib_invalid
+lib_valid:
+    call assemble_core
+    lea rsi, [code]
+    mov edx, [pc]
+    xor eax, eax
+    jmp lib_return
+lib_invalid:
+    lea rsi, [read_msg]
+    xor edx, edx
+    mov eax, 1
+    jmp lib_return
+lib_failure:
+    mov edx, [line_no]
+    mov eax, 1
+lib_return:
+    mov rsp, [lib_rsp]
+    mov byte [lib_active], 0
+    cld
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; Common two-pass engine, shared by the CLI and in-process IDE.
+assemble_core:
+    mov dword [symbol_count], 0
+    mov dword [pass_no], 1
+    call assemble_pass
+    mov eax, [pc]
+    test eax, eax
+    jz fail_size
+    mov [first_size], eax
+    mov dword [pass_no], 2
+    call assemble_pass
+    mov eax, [pc]
+    cmp eax, [first_size]
+    jne fail_pass
+    ret
 
 ; One pass. Label addresses are fixed in pass 1; same encodings in pass 2.
 assemble_pass:
@@ -1387,6 +1452,8 @@ fail_pass:
     lea rsi, [pass_msg]
     jmp fail_line
 fail_line:
+    cmp byte [lib_active], 0
+    jne lib_failure
     mov [error_text], rsi
     lea rsi, [error_prefix]
     mov edi, 2

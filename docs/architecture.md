@@ -1,4 +1,4 @@
-# x86 Studio — v0.7.0 架构设计
+# x86 Studio — v0.8.0 架构设计
 
 ## 1. 边界
 
@@ -8,10 +8,14 @@
 
 ```mermaid
 flowchart TD
-    A[Guest ASM source] --> B[Self assembler: assembler.asm]
-    A --> K[External NASM: comparison]
+    A[Guest ASM source] --> S[IDE: ide.asm]
+    S --> B[Shared assembler: assembler.asm]
+    B --> S
+    S --> D[Loader and debugger: main.asm]
+    A --> B
+    A --> N[External NASM: comparison]
     B --> C[Raw machine code]
-    K --> C
+    N --> C
     C --> D[Loader and debugger: main.asm]
     D --> L[Debugger: debugger.asm]
     L --> E[CPU state: cpu.asm]
@@ -29,7 +33,10 @@ flowchart TD
 
 | 文件 | 责任 |
 | --- | --- |
-| `assembler.asm` | 独立 ELF64 汇编器：词法扫描、操作数解析、符号表、两遍编码与诊断 |
+| `assembler.asm` | 共享汇编核心：词法扫描、操作数解析、符号表、两遍编码与诊断 |
+| `assembler_entry.asm` | 独立汇编器的 ELF64 入口 |
+| `ide.asm` | 集成源代码工作区、内置示例、文件读写及汇编运行一体化 |
+| `devices.asm` | 虚拟显示、键盘 FIFO 和教学型 BIOS/DOS 服务 |
 | `cpu.asm` | 客体状态，取指、操作数寻址、译码、执行、标志、堆栈与故障 |
 | `main.asm` | 入口、加载、命令分派、状态与内存查看 |
 | `debugger.asm` | 地址断点、运行恢复、包装 cpu_step、32 项执行历史 |
@@ -138,3 +145,7 @@ v0.6.0 同时扩展 CPU、汇编器、反汇编器、调试历史和 TUI，以�
 ## v0.7.0：虚拟中断与外设
 
 CPU 译码 CD imm8 后调用 `devices.asm` 的 `device_interrupt`。虚拟设备维护独立 80×25 文本缓冲区、256 字节键盘 FIFO 和客体退出码。缺键时进入 WAIT_INPUT 并回到原 IP，不计成功指令；注入键盘后恢复 READY。不实现 IVT/IRQ/IRET 或真实 BIOS/DOS。错误服务为故障 05h。详见 [虚拟中断与外设](devices.md)。
+
+## v0.8.0：共享汇编器与源码工作区
+
+IDE 通过 `assemble_buffer` 在同一宿主进程调用原两遍扫描核心；成功返回借用机器码，错误返回行号和诊断。独立 `x86asm` 通过 `assembler_entry.asm` 进入 `assembler_cli`。源码和客体镜像独立，只有成功加载才会替换当前客体；新客体重置断点与历史。详见 [IDE 设计](ide.md)。

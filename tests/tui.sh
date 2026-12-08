@@ -33,7 +33,7 @@ ansi_present() {
 name='dashboard, current instruction and initial state'
 pty 'q\n' 'stty rows 24 cols 80; ./build/x86studio --tui'
 ansi_present
-expect 'x86 STUDIO / v0.7.0 / 8086 DEBUGGER'
+expect 'x86 STUDIO / v0.8.0 / 8086 DEBUGGER'
 expect '01  DISASSEMBLY / from IP'
 expect '>0000: B8 00 00 | MOV AX, 0000h'
 expect '02  REGISTERS (* changed)'
@@ -111,13 +111,13 @@ expect 'TUI needs an interactive terminal'
 expect 'AX=000F  CX=0000  DX=0000  BX=000F'
 reject "${esc}["
 if output=$("$exe" --tui build/examples/sum.bin extra </dev/null); then echo 'FAIL: extra argument accepted' >&2; exit 1; fi
-expect 'Usage: ./build/x86studio [--tui] [--segmented] [program.bin]'
+expect 'Usage: ./build/x86studio [--tui] [--segmented] [--ide] [program.bin]'
 if output=$("$exe" --tui "$tmp/missing.bin" </dev/null); then echo 'FAIL: missing file accepted' >&2; exit 1; fi
 expect 'Error: cannot load a nonempty binary'
 
 name='enter dashboard from plain, no state changes on redraw'
 pty 's\nt\nt\np\nh\nq\n' 'stty rows 24 cols 80; ./build/x86studio'
-expect 'x86 STUDIO / v0.7.0 / 8086 DEBUGGER'
+expect 'x86 STUDIO / v0.8.0 / 8086 DEBUGGER'
 expect 'IP=0003'
 expect 'TRACE COUNT=00000001 IP=0000 OP=B8 -> IP=0003'
 reject 'TRACE COUNT=00000002'

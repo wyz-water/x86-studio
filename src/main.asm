@@ -6,6 +6,7 @@ default rel
 
 global _start
 extern cpu_reset
+extern ide_menu, ide_confirm_exit
 extern device_keys, device_show, guest_exited, guest_exit_code
 extern dbg_init, dbg_reset, dbg_step, dbg_toggle, dbg_list, dbg_clear, dbg_history
 extern dbg_run_begin, dbg_check_break, dbg_resume
@@ -18,12 +19,12 @@ extern mem_read8, mem_read16, physical_address, print_hex20, read_hex20, print_s
 extern print_z, print_hex8, print_hex16, print_hex32, read_command, read_hex16
 
 section .rodata
-banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.7.0",10,0
+banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.8.0",10,0
 help_text: db "s = step | r = run | x = reset | m = memory | q = quit",10
            db "d = disassemble IP | u = disassemble address | b = toggle breakpoint",10
            db "l = list breakpoints | c = clear breakpoints | h = history",10
            db "t = dashboard | p = plain mode | w = physical memory",10
-           db "k = queue guest keyboard input | v = virtual display",10,0
+           db "k = queue guest keyboard input | v = virtual display | i = source IDE",10,0
 prompt: db "x86> ",0
 separator: db 10,"------------------------------------------------------------",10,0
 register_names:
@@ -51,8 +52,9 @@ err_divide: db "divide error (zero divisor or quotient overflow)",10,0
 err_service: db "unsupported or invalid virtual BIOS/DOS service",10,0
 err_unknown: db "unknown guest fault",10,0
 err_load: db "Error: cannot load a nonempty binary of at most 32768 bytes.",10,0
-usage: db "Usage: ./build/x86studio [--tui] [--segmented] [program.bin]",10,0
+usage: db "Usage: ./build/x86studio [--tui] [--segmented] [--ide] [program.bin]",10,0
 tui_arg: db "--tui",0
+ide_arg: db "--ide",0
 seg_arg: db "--segmented",0
 phys_prompt: db "Physical address (hex 00000-FFFFF): ",0
 phys_error: db "Invalid physical address; enter 1-5 hex digits.",10,0
@@ -72,6 +74,7 @@ demo_end:
 
 section .bss
 extra_byte: resb 1
+start_ide: resb 1
 
 section .text
 _start:
@@ -93,6 +96,11 @@ arg_loop:
     call arg_equal
     test eax, eax
     jnz arg_segmented
+    mov rdi, [r13]
+    lea rsi, [ide_arg]
+    call arg_equal
+    test eax, eax
+    jnz arg_ide
     mov rax, [r13]
     cmp byte [rax], '-'
     je show_usage
@@ -109,6 +117,12 @@ arg_segmented:
     cmp byte [segmented_mode], 0
     jne show_usage
     mov byte [segmented_mode], 1
+    jmp arg_next
+arg_ide:
+    cmp byte [start_ide], 0
+    jne show_usage
+    mov byte [start_ide], 1
+    jmp arg_next
 arg_next:
     add r13, 8
     dec r12
@@ -205,6 +219,8 @@ initialize:
     call print_z
     lea rsi, [help_text]
     call print_z
+    cmp byte [start_ide], 0
+    jne do_ide
 refresh:
     cmp byte [tui_requested], 0
     je refresh_plain
@@ -249,6 +265,8 @@ command_loop:
     je do_keys
     cmp al, 'v'
     je do_video
+    cmp al, 'i'
+    je do_ide
     test al, al
     jnz unknown_command
     cmp byte [tui_active], 0
@@ -259,6 +277,21 @@ unknown_command:
     lea rsi, [help_text]
     call print_z
     jmp command_loop
+do_ide:
+    call tui_detail
+    call ide_menu
+    ; 0: no new guest, 1: load+debug, 2: load+run.
+    test eax, eax
+    jz refresh
+    push rax
+    call cpu_reset
+    call dbg_init
+    mov word [tui_watch], 0
+    call tui_clear_note
+    pop rax
+    cmp eax, 2
+    je do_run
+    jmp refresh
 do_dashboard:
     mov byte [tui_requested], 1
     jmp refresh
@@ -436,6 +469,9 @@ run_done:
     jmp refresh
 exit_ok:
     call tui_leave
+    call ide_confirm_exit
+    test eax, eax
+    jz refresh
     lea rsi, [bye]
     call print_z
     xor edi, edi
