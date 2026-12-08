@@ -18,6 +18,7 @@ global _start
 %define OP_REG 1
 %define OP_MEM 2
 %define OP_IMM 3
+%define OP_SEG 4
 
 section .rodata
 usage_msg: db "Usage: ./build/x86asm input.asm output.bin",10,0
@@ -51,13 +52,14 @@ reg_table:
     db "al",0,8,"cl",0,9,"dl",0,10,"bl",0,11
     db "ah",0,12,"ch",0,13,"dh",0,14,"bh",0,15
     db 0
+seg_table: db "es",0,0,"cs",0,1,"ss",0,2,"ds",0,3,0
 mnemonic_table:
     db "mov",0,1
     db "add",0,0x10,"or",0,0x11,"adc",0,0x12,"sbb",0,0x13
     db "and",0,0x14,"sub",0,0x15,"xor",0,0x16,"cmp",0,0x17
     db "test",0,0x18
     db "inc",0,0x20,"dec",0,0x21,"not",0,0x22,"neg",0,0x23
-    db "mul",0,0x24,"div",0,0x26
+    db "mul",0,0x24,"imul",0,0x25,"div",0,0x26,"idiv",0,0x27
     db "push",0,0x30,"pop",0,0x31,"nop",0,0x32,"hlt",0,0x33,"ret",0,0x34
     db "jmp",0,0x40,"call",0,0x41,"loop",0,0x42
     db "jo",0,0x50,"jno",0,0x51
@@ -70,7 +72,17 @@ mnemonic_table:
     db "jge",0,0x5d,"jnl",0,0x5d,"jle",0,0x5e,"jng",0,0x5e
     db "jg",0,0x5f,"jnle",0,0x5f
     db "bits",0,0x60,"db",0,0x61,"dw",0,0x62,"org",0,0x63
+    db "shl",0,0x64,"sal",0,0x64,"shr",0,0x65,"sar",0,0x66
+    db "movsb",0,0x70,"movsw",0,0x71,"cmpsb",0,0x72,"cmpsw",0,0x73
+    db "stosb",0,0x74,"stosw",0,0x75,"lodsb",0,0x76,"lodsw",0,0x77
+    db "scasb",0,0x78,"scasw",0,0x79
+    db "cbw",0,0x80,"cwd",0,0x81,"pushf",0,0x82,"popf",0,0x83
+    db "cmc",0,0x84,"clc",0,0x85,"stc",0,0x86,"cld",0,0x87,"std",0,0x88
+    db "rep",0,0x90,"repe",0,0x90,"repz",0,0x90,"repne",0,0x91,"repnz",0,0x91
+    db "es",0,0xA0,"cs",0,0xA1,"ss",0,0xA2,"ds",0,0xA3
     db 0
+extra_opcodes: db 0x98,0x99,0x9C,0x9D,0xF5,0xF8,0xF9,0xFC,0xFD
+string_opcodes: db 0xA4,0xA5,0xA6,0xA7,0xAA,0xAB,0xAC,0xAD,0xAE,0xAF
 
 section .bss
 source: resb SOURCE_MAX+2
@@ -604,7 +616,7 @@ operand_type:
     lea rsi, [tok]
     call lookup
     test eax, eax
-    js operand_immediate
+    js operand_segment
     mov rdi, [active_op]
     mov dword [rdi+O_KIND], OP_REG
     mov edx, 2
@@ -615,6 +627,18 @@ operand_reg_width:
     and eax, 7
     mov [rdi+O_CODE], eax
     mov [rdi+O_WIDTH], edx
+    call next_token
+    ret
+operand_segment:
+    lea rdi, [seg_table]
+    lea rsi, [tok]
+    call lookup
+    test eax, eax
+    js operand_immediate
+    mov rdi, [active_op]
+    mov dword [rdi+O_KIND], OP_SEG
+    mov dword [rdi+O_WIDTH], 2
+    mov [rdi+O_CODE], eax
     call next_token
     ret
 operand_immediate:
@@ -634,6 +658,20 @@ parse_memory:
     mov dword [mem_has_value], 0
     mov dword [mem_sign], 1
     call next_token
+    ; NASM-compatible [es:bx+si] / [ss:1234h]. Prefix precedes opcode.
+    lea rdi, [seg_table]
+    lea rsi, [tok]
+    call lookup
+    test eax, eax
+    js memory_first_term
+    shl eax, 3
+    add eax, 0x26
+    call emit8
+    call next_token
+    cmp byte [tok], ':'
+    jne fail_address
+    call next_token
+memory_first_term:
     cmp byte [tok], '-'
     je memory_minus
     cmp byte [tok], '+'
@@ -748,6 +786,13 @@ parse_two:
     jne fail_syntax
     cmp dword [op1+O_KIND], OP_IMM
     je fail_operand
+    cmp dword [inst], 1
+    je two_no_seg_check
+    cmp dword [op1+O_KIND], OP_SEG
+    je fail_operand
+    cmp dword [op2+O_KIND], OP_SEG
+    je fail_operand
+two_no_seg_check:
     cmp dword [op1+O_KIND], OP_MEM
     jne resolve_width
     cmp dword [op2+O_KIND], OP_MEM
@@ -775,6 +820,13 @@ parse_one:
     jne fail_syntax
     cmp dword [op1+O_KIND], OP_IMM
     je fail_operand
+    cmp dword [op1+O_KIND], OP_SEG
+    jne one_width
+    cmp dword [inst], 0x30
+    jb fail_operand
+    cmp dword [inst], 0x31
+    ja fail_operand
+one_width:
     mov eax, [op1+O_WIDTH]
     test eax, eax
     jz fail_operand
@@ -833,11 +885,15 @@ immediate_word:
 ; Dispatch by mnemonic family. Encodings deliberately avoid relaxation.
 encode_instruction:
     mov eax, [inst]
+    cmp eax, 0x70
+    jae encode_extra
+    cmp eax, 0x64
+    jae encode_shift
     cmp eax, 1
     je encode_mov
     cmp eax, 0x18
     jbe encode_alu
-    cmp eax, 0x26
+    cmp eax, 0x27
     jbe encode_unary
     cmp eax, 0x31
     jbe encode_stack
@@ -848,10 +904,33 @@ encode_instruction:
     jmp encode_directive
 encode_mov:
     call parse_two
+    cmp dword [op1+O_KIND], OP_SEG
+    je encode_mov_to_seg
+    cmp dword [op2+O_KIND], OP_SEG
+    je encode_mov_from_seg
     cmp dword [op2+O_KIND], OP_IMM
     je mov_immediate
     mov dword [extension], 0x88
     jmp encode_binary_rm
+encode_mov_to_seg:
+    cmp dword [op1+O_CODE], 1
+    je fail_operand
+    cmp dword [op2+O_KIND], OP_REG
+    je seg_to_rm
+    cmp dword [op2+O_KIND], OP_MEM
+    jne fail_operand
+seg_to_rm:
+    mov eax, 0x8E
+    call emit8
+    mov eax, [op1+O_CODE]
+    lea rdi, [op2]
+    jmp emit_rm
+encode_mov_from_seg:
+    mov eax, 0x8C
+    call emit8
+    mov eax, [op2+O_CODE]
+    lea rdi, [op1]
+    jmp emit_rm
 mov_immediate:
     cmp dword [op1+O_KIND], OP_REG
     jne mov_memory_immediate
@@ -956,6 +1035,8 @@ unary_emit:
     jmp emit_rm
 encode_stack:
     call parse_one
+    cmp dword [op1+O_KIND], OP_SEG
+    je encode_seg_stack
     cmp dword [op1+O_KIND], OP_REG
     jne fail_operand
     cmp dword [width], 2
@@ -966,6 +1047,132 @@ encode_stack:
     add eax, 0x50
     add eax, [op1+O_CODE]
     jmp emit8
+encode_seg_stack:
+    mov eax, [op1+O_CODE]
+    cmp dword [inst], 0x31
+    jne seg_stack_push
+    cmp eax, 1
+    je fail_operand
+    shl eax, 3
+    add eax, 7
+    jmp emit8
+seg_stack_push:
+    shl eax, 3
+    add eax, 6
+    jmp emit8
+
+; Shift destination must have a known width; count only 1 or CL (8086).
+encode_shift:
+    lea rdi, [op1]
+    call parse_operand
+    cmp dword [op1+O_KIND], OP_REG
+    je shift_width
+    cmp dword [op1+O_KIND], OP_MEM
+    jne fail_operand
+shift_width:
+    mov eax, [op1+O_WIDTH]
+    test eax, eax
+    jz fail_operand
+    mov [width], eax
+    cmp byte [tok], ','
+    jne fail_syntax
+    call next_token
+    lea rdi, [op2]
+    call parse_operand
+    cmp byte [tok], 0
+    jne fail_syntax
+    mov eax, 0xD0
+    cmp dword [op2+O_KIND], OP_IMM
+    jne shift_cl
+    cmp dword [op2+O_DISP], 1
+    jne fail_operand
+    jmp shift_emit
+shift_cl:
+    cmp dword [op2+O_KIND], OP_REG
+    jne fail_operand
+    cmp dword [op2+O_WIDTH], 1
+    jne fail_operand
+    cmp dword [op2+O_CODE], 1
+    jne fail_operand
+    mov eax, 0xD2
+shift_emit:
+    call emit_width_opcode
+    mov eax, [inst]
+    sub eax, 0x60
+    cmp eax, 6
+    jne shift_extension
+    inc eax
+shift_extension:
+    lea rdi, [op1]
+    jmp emit_rm
+
+encode_extra:
+    cmp eax, 0xA0
+    jae encode_implicit_segment
+    cmp eax, 0x90
+    jae encode_repeat
+    cmp byte [tok], 0
+    jne fail_syntax
+    cmp eax, 0x79
+    jbe extra_string
+    sub eax, 0x80
+    cmp eax, 8
+    ja fail_mnemonic
+    lea rdx, [extra_opcodes]
+    movzx eax, byte [rdx+rax]
+    jmp emit8
+extra_string:
+    sub eax, 0x70
+    lea rdx, [string_opcodes]
+    movzx eax, byte [rdx+rax]
+    jmp emit8
+; Segment override on implicit string source: e.g. ES REP MOVSB.
+encode_implicit_segment:
+    cmp eax, 0xA3
+    ja fail_mnemonic
+    sub eax, 0xA0
+    shl eax, 3
+    add eax, 0x26
+    call emit8
+    lea rdi, [mnemonic_table]
+    lea rsi, [tok]
+    call lookup
+    cmp eax, 0x90
+    je implicit_seg_ready
+    cmp eax, 0x91
+    je implicit_seg_ready
+    cmp eax, 0x70
+    jb fail_operand
+    cmp eax, 0x79
+    ja fail_operand
+implicit_seg_ready:
+    mov [inst], eax
+    call next_token
+    mov eax, [inst]
+    jmp encode_extra
+encode_repeat:
+    cmp eax, 0x91
+    ja fail_mnemonic
+    mov eax, 0xF3
+    cmp dword [inst], 0x90
+    je repeat_emit
+    dec eax
+repeat_emit:
+    call emit8
+    lea rdi, [mnemonic_table]
+    lea rsi, [tok]
+    call lookup
+    cmp eax, 0x70
+    jb fail_operand
+    cmp eax, 0x79
+    ja fail_operand
+    mov [inst], eax
+    call next_token
+    cmp byte [tok], 0
+    jne fail_syntax
+    mov eax, [inst]
+    jmp extra_string
+
 encode_simple:
     cmp byte [tok], 0
     jne fail_syntax

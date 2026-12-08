@@ -10,10 +10,20 @@ default rel
 global cpu_reset, cpu_step
 global v_regs, v_ip, v_flags, v_memory, v_status, v_fault, v_count
 global program_image, program_size
+global v_code_ptr, segmented_mode
+global v_segs, mem_read8, mem_read16, mem_write8, mem_write16, physical_address
 
 section .bss
 alignb 16
+v_code_ptr:    resq 1
+segmented_mode: resb 1
+alignb 2
 v_regs:        resw 8
+v_segs:        resw 4            ; ES, CS, SS, DS (Intel encoding)
+ea_seg:        resw 1            ; current decoded memory operand segment
+seg_override:  resb 1            ; FFh = no override
+repeat_prefix: resb 1            ; 0, F2h or F3h
+prefix_count:  resb 1
 v_ip:          resw 1
 v_flags:       resw 1
 v_last_ip:     resw 1
@@ -31,7 +41,7 @@ cpu_reset:
     cld
     lea rdi, [v_regs]
     xor eax, eax
-    mov ecx, 8
+    mov ecx, 12                 ; registers followed by segment registers
     rep stosw
     mov word [v_regs + REG_SP*2], 0xFFFE
     mov word [v_ip], 0
@@ -44,6 +54,15 @@ cpu_reset:
     mov ecx, MEM_SIZE
     rep stosb
     lea rdi, [v_memory]
+    cmp byte [segmented_mode], 0
+    je reset_code_base
+    mov word [v_segs+SEG_CS*2], 0x1000
+    mov word [v_segs+SEG_DS*2], 0x2000
+    mov word [v_segs+SEG_ES*2], 0x3000
+    mov word [v_segs+SEG_SS*2], 0x4000
+    add rdi, 0x10000
+reset_code_base:
+    mov [v_code_ptr], rdi
     lea rsi, [program_image]
     mov ecx, [program_size]
     rep movsb
@@ -55,7 +74,7 @@ fetch8:
     movzx ecx, word [v_ip]
     cmp ecx, [program_size]
     jae fetch_fail
-    lea rdx, [v_memory]
+    mov rdx, [v_code_ptr]
     movzx eax, byte [rdx + rcx]
     inc cx
     mov [v_ip], cx
@@ -67,7 +86,7 @@ fetch16:
     lea eax, [rcx + 1]
     cmp eax, [program_size]
     jae fetch_fail
-    lea rdx, [v_memory]
+    mov rdx, [v_code_ptr]
     movzx eax, word [rdx + rcx]     ; x86 little-endian
     add cx, 2
     mov [v_ip], cx
@@ -76,6 +95,54 @@ fetch16:
 
 fetch_fail:
     stc
+    ret
+
+; Shared memory bus helpers: EDI=segment VALUE, ESI=16-bit offset.
+; Return ECX=20-bit address; EDI/ESI unchanged. No host pointer supplied by guest.
+physical_address:
+    movzx ecx, di
+    shl ecx, 4
+    movzx edx, si
+    add ecx, edx
+    and ecx, PHYS_MASK
+    ret
+mem_read8:
+    call physical_address
+    lea rdx, [v_memory]
+    movzx eax, byte [rdx+rcx]
+    ret
+mem_read16:
+    call mem_read8
+    inc si                       ; offset wraps within segment, as on 8086
+    call physical_address
+    lea rdx, [v_memory]
+    mov ah, [rdx+rcx]
+    dec si
+    ret
+mem_write8:
+    call physical_address
+    lea rdx, [v_memory]
+    mov [rdx+rcx], al
+    ret
+mem_write16:
+    call mem_write8
+    inc si
+    call physical_address
+    lea rdx, [v_memory]
+    mov [rdx+rcx], ah
+    dec si
+    ret
+
+; AL=default segment index, choose override if any. Save actual segment value.
+select_ea_segment:
+    cmp byte [seg_override], 0xFF
+    je ea_seg_index
+    mov al, [seg_override]
+ea_seg_index:
+    movzx eax, al
+    lea rdx, [v_segs]
+    mov ax, [rdx+rax*2]
+    mov [ea_seg], ax
     ret
 
 ; Operand descriptors: 0..7 = encoded register, 10000h | offset = memory.
@@ -91,11 +158,66 @@ cpu_step:
     push r15
     mov ax, [v_ip]
     mov [v_last_ip], ax
+    mov byte [seg_override], 0xFF
+    mov byte [repeat_prefix], 0
+    mov byte [prefix_count], 0
+prefix_fetch:
     call fetch8
     jc fault_fetch
+    cmp al, 0x26
+    je prefix_segment
+    cmp al, 0x2E
+    je prefix_segment
+    cmp al, 0x36
+    je prefix_segment
+    cmp al, 0x3E
+    je prefix_segment
+    cmp al, 0xF2
+    je prefix_repeat
+    cmp al, 0xF3
+    je prefix_repeat
+    jmp opcode_ready
+prefix_segment:
+    sub al, 0x26
+    shr al, 3
+    mov [seg_override], al
+    jmp prefix_next
+prefix_repeat:
+    mov [repeat_prefix], al
+prefix_next:
+    inc byte [prefix_count]
+    cmp byte [prefix_count], 8      ; teaching decoder prefix safety bound
+    jae fault_opcode
+    jmp prefix_fetch
+opcode_ready:
     mov r9d, eax
+    cmp byte [repeat_prefix], 0
+    je opcode_no_repeat
+    cmp al, 0xA4
+    jb fault_opcode
+    cmp al, 0xA7
+    jbe opcode_no_repeat
+    cmp al, 0xAA
+    jb fault_opcode
+    cmp al, 0xAF
+    ja fault_opcode
+opcode_no_repeat:
     mov r14d, eax
     and r14d, 1
+    cmp al, 0x06
+    je op_segment_stack
+    cmp al, 0x07
+    je op_segment_stack
+    cmp al, 0x0E
+    je op_segment_stack
+    cmp al, 0x16
+    je op_segment_stack
+    cmp al, 0x17
+    je op_segment_stack
+    cmp al, 0x1E
+    je op_segment_stack
+    cmp al, 0x1F
+    je op_segment_stack
     cmp al, 0x40
     jb decode_alu
     cmp al, 0x47
@@ -123,6 +245,42 @@ decode_alu:
     jmp op_binary_modrm
 
 decode_other:
+    cmp r9d, 0x8C
+    je op_segment_mov
+    cmp r9d, 0x8E
+    je op_segment_mov
+    cmp r9d, 0xD0
+    jb decode_extra_low
+    cmp r9d, 0xD3
+    jbe op_shift
+decode_extra_low:
+    cmp r9d, 0xA4
+    jb decode_extra_flags
+    cmp r9d, 0xA7
+    jbe op_string
+    cmp r9d, 0xAA
+    jb decode_extra_flags
+    cmp r9d, 0xAF
+    jbe op_string
+decode_extra_flags:
+    cmp r9d, 0x98
+    je op_cbw
+    cmp r9d, 0x99
+    je op_cwd
+    cmp r9d, 0x9C
+    je op_pushf
+    cmp r9d, 0x9D
+    je op_popf
+    cmp r9d, 0xF5
+    je op_cmc
+    cmp r9d, 0xF8
+    je op_clc
+    cmp r9d, 0xF9
+    je op_stc
+    cmp r9d, 0xFC
+    je op_cld
+    cmp r9d, 0xFD
+    je op_std
     cmp r9d, 0x80
     je op_group1
     cmp r9d, 0x81
@@ -186,7 +344,7 @@ fetch_width:
     jmp fetch8
 
 ; Decode all four 8086 ModR/M modes. CF=1 only on truncated input.
-; r12d = r/m descriptor, r13d = reg field. Segment bases are flat (zero).
+; r12d = r/m descriptor, r13d = reg field. BP defaults to SS; otherwise DS.
 decode_modrm:
     call fetch8
     jc modrm_fail
@@ -206,8 +364,21 @@ decode_modrm:
     call fetch16
     jc modrm_fail
     mov r12d, eax
+    mov al, SEG_DS
+    call select_ea_segment
     jmp ea_done
 ea_table:
+    mov al, SEG_DS
+    cmp r12d, 2
+    je ea_use_ss
+    cmp r12d, 3
+    je ea_use_ss
+    cmp r12d, 6
+    jne ea_select
+ea_use_ss:
+    mov al, SEG_SS
+ea_select:
+    call select_ea_segment
     lea rdx, [v_regs]
     cmp r12d, 4
     jae ea_single
@@ -284,15 +455,11 @@ read_word_reg:
     movzx eax, word [rdx + rdi*2]
     ret
 read_mem:
-    movzx ecx, di
-    lea rdx, [v_memory]
-    movzx eax, byte [rdx + rcx]
+    movzx esi, di
+    movzx edi, word [ea_seg]
     test r14d, r14d
-    jz read_done
-    inc cx
-    mov ah, [rdx + rcx]
-read_done:
-    ret
+    jnz mem_read16
+    jmp mem_read8
 
 write_operand:
     test edi, 0x10000
@@ -310,15 +477,11 @@ write_word_reg:
     mov [rdx + rdi*2], ax
     ret
 write_mem:
-    movzx ecx, di
-    lea rdx, [v_memory]
-    mov [rdx + rcx], al
+    movzx esi, di
+    movzx edi, word [ea_seg]
     test r14d, r14d
-    jz write_done
-    inc cx
-    mov [rdx + rcx], ah
-write_done:
-    ret
+    jnz mem_write16
+    jmp mem_write8
 
 op_mov_imm:
     mov r14d, r9d
@@ -378,6 +541,8 @@ op_moffs:
     jc fault_fetch
     or eax, 0x10000
     mov r12d, eax
+    mov al, SEG_DS
+    call select_ea_segment
     xor r13d, r13d
     test r9b, 2
     jnz moffs_ready
@@ -605,8 +770,12 @@ op_group3:
     je group3_unary
     cmp r13d, 4
     je group3_mul
+    cmp r13d, 5
+    je group3_imul
     cmp r13d, 6
     je group3_div
+    cmp r13d, 7
+    je group3_idiv
     jmp fault_modrm
 group3_test:
     mov r15d, 9
@@ -705,33 +874,357 @@ incdec_flags:
     or [v_flags], dx
     jmp step_done
 
+; Shared guest stack helpers. PUSH AX value (AX), POP -> EAX; segment SS.
+stack_push:
+    sub word [v_regs+REG_SP*2], 2
+    movzx esi, word [v_regs+REG_SP*2]
+    movzx edi, word [v_segs+SEG_SS*2]
+    jmp mem_write16
+stack_pop:
+    movzx esi, word [v_regs+REG_SP*2]
+    movzx edi, word [v_segs+SEG_SS*2]
+    call mem_read16
+    add word [v_regs+REG_SP*2], 2
+    ret
 op_push:
     and r9d, 7
     lea rsi, [v_regs]
-    mov cx, [rsi + REG_SP*2]
-    sub cx, 2
-    mov [rsi + REG_SP*2], cx
-    ; Original 8086 PUSH SP stores the decremented SP.
-    mov ax, [rsi + r9*2]
-    lea rdx, [v_memory]
-    movzx ecx, cx
-    mov [rdx + rcx], al
-    inc cx                         ; wrap at 16-bit boundary
-    mov [rdx + rcx], ah
+    mov ax, [rsi+r9*2]
+    cmp r9d, REG_SP
+    jne push_value
+    sub ax, 2                      ; original 8086 PUSH SP
+push_value:
+    call stack_push
     jmp step_done
-
 op_pop:
     and r9d, 7
+    call stack_pop
     lea rsi, [v_regs]
-    movzx ecx, word [rsi + REG_SP*2]
-    lea rdx, [v_memory]
-    mov al, [rdx + rcx]
-    inc cx
-    mov ah, [rdx + rcx]
-    inc cx
-    mov [rsi + REG_SP*2], cx
-    mov [rsi + r9*2], ax           ; POP SP writes the popped value
+    mov [rsi+r9*2], ax
     jmp step_done
+
+; MOV r/m16,Sreg or Sreg,r/m16. MOV CS is invalid.
+op_segment_mov:
+    mov r14d, 1
+    call decode_modrm
+    jc fault_fetch
+    cmp r13d, 3
+    ja fault_modrm
+    cmp r9d, 0x8E
+    je mov_into_segment
+    lea rdx, [v_segs]
+    movzx eax, word [rdx+r13*2]
+    mov edi, r12d
+    call write_operand
+    jmp step_done
+mov_into_segment:
+    cmp r13d, SEG_CS
+    je fault_modrm
+    mov edi, r12d
+    call read_operand
+    lea rdx, [v_segs]
+    mov [rdx+r13*2], ax
+    jmp step_done
+op_segment_stack:
+    mov r12d, r9d
+    shr r12d, 3
+    test r9b, 1
+    jnz pop_segment
+    lea rdx, [v_segs]
+    mov ax, [rdx+r12*2]
+    call stack_push
+    jmp step_done
+pop_segment:
+    call stack_pop
+    lea rdx, [v_segs]
+    mov [rdx+r12*2], ax
+    jmp step_done
+op_pushf:
+    mov ax, [v_flags]
+    call stack_push
+    jmp step_done
+op_popf:
+    call stack_pop
+    and ax, 0x0FD5                ; writable 8086 status/control bits in this model
+    or ax, 2
+    mov [v_flags], ax
+    jmp step_done
+op_cmc:
+    xor word [v_flags], 1
+    jmp step_done
+op_clc:
+    and word [v_flags], 0xFFFE
+    jmp step_done
+op_stc:
+    or word [v_flags], 1
+    jmp step_done
+op_cld:
+    and word [v_flags], 0xFBFF
+    jmp step_done
+op_std:
+    or word [v_flags], 0x0400
+    jmp step_done
+op_cbw:
+    movsx ax, byte [v_regs+REG_AX*2]
+    mov [v_regs+REG_AX*2], ax
+    jmp step_done
+op_cwd:
+    mov ax, [v_regs+REG_AX*2]
+    cwd
+    mov [v_regs+REG_DX*2], dx
+    jmp step_done
+
+; Signed multiplication: use native signed widened operands; CF/OF only.
+group3_imul:
+    mov edi, r12d
+    call read_operand
+    test r14d, r14d
+    jz imul_byte
+    movsx edx, ax
+    movsx eax, word [v_regs+REG_AX*2]
+    imul eax, edx
+    mov [v_regs+REG_AX*2], ax
+    mov edx, eax
+    sar edx, 16
+    mov [v_regs+REG_DX*2], dx
+    movsx edx, ax
+    jmp imul_flags
+imul_byte:
+    movsx edx, al
+    movsx eax, byte [v_regs+REG_AX*2]
+    imul eax, edx
+    mov [v_regs+REG_AX*2], ax
+    movsx edx, al
+imul_flags:
+    and word [v_flags], 0xF7FE
+    cmp eax, edx
+    je step_done
+    or word [v_flags], 0x0801
+    jmp step_done
+; Widen to 64 bits so host IDIV cannot trap on guest quotient overflow.
+group3_idiv:
+    mov edi, r12d
+    call read_operand
+    test r14d, r14d
+    jz idiv_byte
+    movsx rcx, ax
+    test rcx, rcx
+    jz fault_divide
+    movzx eax, word [v_regs+REG_DX*2]
+    shl eax, 16
+    mov ax, [v_regs+REG_AX*2]
+    movsxd rax, eax
+    cqo
+    idiv rcx
+    cmp rax, -32768
+    jl fault_divide
+    cmp rax, 32767
+    jg fault_divide
+    mov [v_regs+REG_AX*2], ax
+    mov [v_regs+REG_DX*2], dx
+    jmp step_done
+idiv_byte:
+    movsx rcx, al
+    test rcx, rcx
+    jz fault_divide
+    movsx rax, word [v_regs+REG_AX*2]
+    cqo
+    idiv rcx
+    cmp rax, -128
+    jl fault_divide
+    cmp rax, 127
+    jg fault_divide
+    mov [v_regs+REG_AX*2], al
+    mov [v_regs+REG_AX*2+1], dl
+    jmp step_done
+
+; D0/D1 count=1, D2/D3 count=CL. 8086 uses full 8-bit count.
+; Support SHL /4, SHR /5, SAR /7. Preserve flags undefined by the ISA.
+op_shift:
+    call decode_modrm
+    jc fault_fetch
+    cmp r13d, 4
+    je shift_count
+    cmp r13d, 5
+    je shift_count
+    cmp r13d, 7
+    jne fault_modrm
+shift_count:
+    mov r10d, 1
+    test r9b, 2
+    jz shift_count_ready
+    movzx r10d, byte [v_regs+REG_CX*2]
+shift_count_ready:
+    test r10d, r10d
+    jz step_done
+    mov edi, r12d
+    call read_operand
+    mov r8d, r10d
+shift_again:
+    test r14d, r14d
+    jz shift_byte
+    cmp r13d, 4
+    je shift_shl16
+    cmp r13d, 5
+    je shift_shr16
+    sar ax, 1
+    jmp shift_capture
+shift_shl16:
+    shl ax, 1
+    jmp shift_capture
+shift_shr16:
+    shr ax, 1
+    jmp shift_capture
+shift_byte:
+    cmp r13d, 4
+    je shift_shl8
+    cmp r13d, 5
+    je shift_shr8
+    sar al, 1
+    jmp shift_capture
+shift_shl8:
+    shl al, 1
+    jmp shift_capture
+shift_shr8:
+    shr al, 1
+shift_capture:
+    pushfq
+    pop rbx
+    dec r8d
+    jnz shift_again
+    mov edi, r12d
+    call write_operand
+    cmp r10d, 1
+    jne shift_many
+    and bx, 0x08C5
+    and word [v_flags], 0xF73A
+    jmp shift_merge
+shift_many:
+    and bx, 0x00C5
+    and word [v_flags], 0xFF3A
+shift_merge:
+    or [v_flags], bx
+    jmp step_done
+
+; String instruction engine. REP completes in one guest instruction (<=65535
+; iterations); CX=0 performs no memory access. Source segment defaults to DS,
+; destination always ES. DF controls signed 1/2 byte index adjustment.
+op_string:
+    mov al, SEG_DS
+    call select_ea_segment
+    cmp byte [repeat_prefix], 0
+    je string_iter
+    cmp word [v_regs+REG_CX*2], 0
+    je step_done
+string_iter:
+    ; A4/A5 MOVS, A6/A7 CMPS, AA/AB STOS, AC/AD LODS, AE/AF SCAS.
+    cmp r9d, 0xA7
+    jbe string_read_source
+    cmp r9d, 0xAB
+    jbe string_acc
+    cmp r9d, 0xAD
+    jbe string_read_source
+string_acc:
+    movzx eax, word [v_regs+REG_AX*2]
+    jmp string_value
+string_read_source:
+    movzx edi, word [ea_seg]
+    movzx esi, word [v_regs+REG_SI*2]
+    call string_read
+string_value:
+    mov r12d, eax
+    cmp r9d, 0xAD
+    je string_lods
+    cmp r9d, 0xAC
+    je string_lods
+    movzx edi, word [v_segs+SEG_ES*2]
+    movzx esi, word [v_regs+REG_DI*2]
+    cmp r9d, 0xA6
+    jb string_store
+    cmp r9d, 0xAB
+    ja string_compare
+    cmp r9d, 0xAA
+    jae string_store
+string_compare:
+    call string_read
+    mov edx, eax
+    mov eax, r12d
+    test r14d, r14d
+    jz string_cmp8
+    cmp ax, dx
+    jmp string_flags
+string_cmp8:
+    cmp al, dl
+string_flags:
+    pushfq
+    pop rbx
+    and bx, ARITH_MASK
+    and word [v_flags], 0xF72A
+    or [v_flags], bx
+    jmp string_advance
+string_store:
+    mov eax, r12d
+    test r14d, r14d
+    jz string_store8
+    call mem_write16
+    jmp string_advance
+string_store8:
+    call mem_write8
+    jmp string_advance
+string_lods:
+    test r14d, r14d
+    jz string_lods8
+    mov [v_regs+REG_AX*2], ax
+    jmp string_advance
+string_lods8:
+    mov [v_regs+REG_AX*2], al
+string_advance:
+    lea eax, [r14+1]
+    test word [v_flags], 0x0400
+    jz string_delta
+    neg eax
+string_delta:
+    cmp r9d, 0xA7
+    jbe string_inc_both
+    cmp r9d, 0xAB
+    jbe string_inc_di
+    cmp r9d, 0xAD
+    jbe string_inc_si
+    jmp string_inc_di
+string_inc_both:
+    add [v_regs+REG_SI*2], ax
+    jmp string_inc_di
+string_inc_si:
+    add [v_regs+REG_SI*2], ax
+    jmp string_repeat
+string_inc_di:
+    add [v_regs+REG_DI*2], ax
+string_repeat:
+    cmp byte [repeat_prefix], 0
+    je step_done
+    dec word [v_regs+REG_CX*2]
+    jz step_done
+    ; Only CMPS and SCAS use the ZF repeat termination condition.
+    cmp r9d, 0xA6
+    jb string_iter
+    cmp r9d, 0xA7
+    jbe string_repeat_zf
+    cmp r9d, 0xAE
+    jb string_iter
+string_repeat_zf:
+    test word [v_flags], 0x40
+    jz string_zf_clear
+    cmp byte [repeat_prefix], 0xF3
+    je string_iter
+    jmp step_done
+string_zf_clear:
+    cmp byte [repeat_prefix], 0xF2
+    je string_iter
+    jmp step_done
+string_read:
+    test r14d, r14d
+    jnz mem_read16
+    jmp mem_read8
 
 ; Relative branches. Evaluate the guest flag bits; host FLAGS are not guest FLAGS.
 op_rel8:
@@ -807,24 +1300,14 @@ op_near:
     jc fault_fetch
     cmp r9d, 0xE9
     je branch_taken
-    ; CALL pushes IP of the following instruction, not the target.
-    mov dx, [v_ip]
-    movzx ecx, word [v_regs + REG_SP*2]
-    sub cx, 2
-    mov [v_regs + REG_SP*2], cx
-    lea rsi, [v_memory]
-    mov [rsi + rcx], dl
-    inc cx
-    mov [rsi + rcx], dh
+    ; CALL pushes next IP using SS:SP, preserving displacement.
+    mov r12d, eax
+    mov ax, [v_ip]
+    call stack_push
+    mov eax, r12d
     jmp branch_taken
 op_ret:
-    movzx ecx, word [v_regs + REG_SP*2]
-    lea rdx, [v_memory]
-    mov al, [rdx + rcx]
-    inc cx
-    mov ah, [rdx + rcx]
-    inc cx
-    mov [v_regs + REG_SP*2], cx
+    call stack_pop
     mov [v_ip], ax
     jmp step_done
 branch_taken:

@@ -40,6 +40,7 @@ test: all self-examples
 	sh tests/assembler.sh
 	sh tests/debugger.sh
 	sh tests/tui.sh
+	sh tests/segmented.sh
 
 clean:
 	rm -rf $(BUILD)

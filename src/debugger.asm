@@ -6,12 +6,14 @@ global dbg_init, dbg_reset, dbg_step, dbg_toggle, dbg_list, dbg_clear, dbg_histo
 global dbg_run_begin, dbg_check_break, dbg_resume
 global dbg_recent, dbg_has_breakpoint, break_count
 extern cpu_step, v_regs, v_flags, v_ip, v_memory, v_status, v_fault, v_count, program_size
+extern v_segs, v_code_ptr
 extern print_z, print_hex8, print_hex16, print_hex32
 %define HISTORY_CAP 32
 %define RECORD_SIZE 64
 ; Record layout: start IP 0, next IP 2, preFLAGS 4, postFLAGS 6,
 ; before regs 8..23, after regs 24..39, count 40, opcode 44,
-; opcode present 45, status 46, fault 47.
+; opcode present 45, status 46, fault 47, pre-segments 48..55,
+; post-segments 56..63 (ES, CS, SS, DS).
 section .rodata
 bp_set: db "Breakpoint set at ",0
 bp_removed: db "Breakpoint removed at ",0
@@ -31,6 +33,7 @@ hist_next: db " -> IP=",0
 hist_changes: db " CHANGES:",0
 hist_none: db " (none)",0
 hist_reg: db " AX=",0," CX=",0," DX=",0," BX=",0," SP=",0," BP=",0," SI=",0," DI=",0
+hist_segs: db " ES=",0," CS=",0," SS=",0," DS=",0
 hist_flags: db " FLAGS=",0
 hist_arrow: db "->",0
 hist_halt: db " HALTED",0
@@ -180,11 +183,13 @@ dbg_step:
     mov [r12+8], rax
     mov rax, [v_regs+8]
     mov [r12+16], rax
+    mov rax, [v_segs]
+    mov [r12+48], rax
     mov byte [r12+45], 0
     movzx eax, word [v_ip]
     cmp eax, [program_size]
     jae dbg_step_execute
-    lea rdx, [v_memory]
+    mov rdx, [v_code_ptr]
     mov al, [rdx+rax]
     mov [r12+44], al
     mov byte [r12+45], 1
@@ -204,6 +209,8 @@ dbg_step_execute:
     mov [r12+46], al
     mov al, [v_fault]
     mov [r12+47], al
+    mov rax, [v_segs]
+    mov [r12+56], rax
     inc dword [history_head]
     and dword [history_head], HISTORY_CAP-1
     cmp dword [history_size], HISTORY_CAP
@@ -304,6 +311,26 @@ dbg_hist_reg_next:
     inc r15d
     cmp r15d, 8
     jb dbg_hist_reg_loop
+    xor r15d, r15d
+dbg_hist_seg_loop:
+    mov ax, [r12+48+r15*2]
+    cmp ax, [r12+56+r15*2]
+    je dbg_hist_seg_next
+    inc ebx
+    lea rsi, [hist_segs]
+    imul eax, r15d, 5
+    add rsi, rax
+    call print_z
+    movzx eax, word [r12+48+r15*2]
+    call print_hex16
+    lea rsi, [hist_arrow]
+    call print_z
+    movzx eax, word [r12+56+r15*2]
+    call print_hex16
+dbg_hist_seg_next:
+    inc r15d
+    cmp r15d, 4
+    jb dbg_hist_seg_loop
     mov ax, [r12+4]
     cmp ax, [r12+6]
     je dbg_hist_no_flags

@@ -6,6 +6,7 @@ default rel
 global tui_requested, tui_active, tui_watch, tui_draw, tui_detail, tui_leave
 global tui_clear_note, tui_set_note, tui_start_note, tui_end_note
 extern v_regs, v_ip, v_flags, v_memory, v_status, v_fault, v_count, program_size
+extern v_segs, mem_read8, mem_read16, print_segments
 extern dbg_recent, dbg_has_breakpoint, dbg_resume, break_count, disasm_one
 extern print_z, print_span, print_hex8, print_hex16, print_hex32, capture_start, capture_end
 
@@ -20,17 +21,18 @@ red: db 27,"[1;31m",0
 green: db 27,"[1;32m",0
 nl: db 10,0
 bar: db "-------------------------------------------------------------------------------",0
-app_title: db "x86 STUDIO / v0.5.0 / 8086 DEBUGGER",0
-keys: db "r Run  s Step  x Reset  b Break  m Memory  h History  d/u Code  q Quit",0
+app_title: db "x86 STUDIO / v0.6.0 / 8086 DEBUGGER",0
+keys: db "r Run  s Step  x Reset  b Break  m DS mem  w Phys  h Trace  d/u Code  q Quit",0
 code_head: db "01  DISASSEMBLY / from IP",0
 reg_head: db "02  REGISTERS (* changed)",0
 legend: db "> next   * breakpoint   d: full code",0
-mem_head: db "03  MEMORY WATCH / m: address / 32 bytes",0
+mem_head: db "03  MEMORY WATCH / DS:offset / 32 bytes",0
 trace_head: db "04  EXECUTION TRACE / last 2 attempts / h: full history",0
 ready: db "STATUS=READY",0
 halted: db "STATUS=HALTED",0
 fault: db "STATUS=FAULT ",0
 paused: db "STATUS=BREAKPOINT",0
+segnames: db "ES=",0,"CS=",0,"SS=",0,"DS=",0
 regnames: db "AX=",0,"CX=",0,"DX=",0,"BX=",0,"SP=",0,"BP=",0,"SI=",0,"DI=",0
 bytenames: db "AL=",0,"AH=",0,"CL=",0,"CH=",0,"DL=",0,"DH=",0,"BL=",0,"BH=",0
 flagnames: db "CF=",0,"PF=",0,"AF=",0,"ZF=",0,"SF=",0,"OF=",0
@@ -226,7 +228,9 @@ draw_status_end:
     lea rsi, [keys]
     call print_z
     mov edi, 3
-    call draw_bar
+    mov esi, 1
+    call tui_move
+    call print_segments
     mov edi, 4
     mov esi, 1
     call tui_move
@@ -400,7 +404,9 @@ byte_loop:
     lea rsi, [bytenames]
     lea rsi, [rsi+r12*4]
     call print_z
-    movzx eax, byte [r14+r12]
+    movzx edi, word [v_segs+SEG_DS*2]
+    mov esi, r12d
+    call mem_read8
     call print_hex8
     inc r12d
     cmp r12d, 8
@@ -457,7 +463,6 @@ flag_value:
     call print_hex16
     movzx r12d, word [tui_watch]
     mov r13d, 16
-    lea r14, [v_memory]
 mem_rows:
     mov edi, r13d
     mov esi, 1
@@ -468,7 +473,9 @@ mem_rows:
     call print_z
     mov ebx, 16
 mem_bytes:
-    movzx eax, byte [r14+r12]
+    movzx edi, word [v_segs+SEG_DS*2]
+    mov esi, r12d
+    call mem_read8
     call print_hex8
     lea rsi, [space]
     call print_z
@@ -490,12 +497,9 @@ mem_bytes:
     call tui_move
     lea rsi, [stack_label]
     call print_z
-    movzx ecx, word [v_regs+REG_SP*2]
-    movzx eax, byte [r14+rcx]
-    inc cx
-    movzx edx, byte [r14+rcx]
-    shl edx, 8
-    or eax, edx
+    movzx edi, word [v_segs+SEG_SS*2]
+    movzx esi, word [v_regs+REG_SP*2]
+    call mem_read16
     call print_hex16
 
     mov edi, 18
@@ -568,6 +572,24 @@ trace_next:
     inc r14d
     cmp r14d, 8
     jb trace_reg
+    xor r14d, r14d
+trace_seg:
+    mov ax, [r12+48+r14*2]
+    cmp ax, [r12+56+r14*2]
+    je trace_seg_next
+    cmp ebx, 4
+    jae trace_more
+    inc ebx
+    lea rsi, [segnames]
+    lea rsi, [rsi+r14*4]
+    mov edx, 2
+    call print_span
+    lea rsi, [space]
+    call print_z
+trace_seg_next:
+    inc r14d
+    cmp r14d, 4
+    jb trace_seg
     mov ax, [r12+4]
     cmp ax, [r12+6]
     je trace_no_flags

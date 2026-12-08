@@ -8,7 +8,12 @@
 %define REG_SI 6
 %define REG_DI 7
 
-%define MEM_SIZE 65536
+%define SEG_ES 0
+%define SEG_CS 1
+%define SEG_SS 2
+%define SEG_DS 3
+%define MEM_SIZE 1048576
+%define PHYS_MASK 0xFFFFF
 %define MAX_PROGRAM 32768
 %define RUN_LIMIT 10000
 

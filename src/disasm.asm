@@ -6,55 +6,79 @@ bits 64
 default rel
 %include "constants.inc"
 global disasm_one, disasm_list
-extern v_memory, program_size, print_z, print_hex8, print_hex16
+extern v_memory, v_code_ptr, program_size, print_z, print_hex8, print_hex16
 
 section .rodata
 mnemonics:
-    db "ADD",0,0
-    db "OR",0,0,0
-    db "ADC",0,0
-    db "SBB",0,0
-    db "AND",0,0
-    db "SUB",0,0
-    db "XOR",0,0
-    db "CMP",0,0
-    db "MOV",0,0
-    db "TEST",0
-    db "INC",0,0
-    db "DEC",0,0
-    db "PUSH",0
-    db "POP",0,0
-    db "NOT",0,0
-    db "NEG",0,0
-    db "MUL",0,0
-    db "DIV",0,0
-    db "NOP",0,0
-    db "HLT",0,0
-    db "RET",0,0
-    db "JMP",0,0
-    db "CALL",0
-    db "LOOP",0
-    db "JO",0,0,0
-    db "JNO",0,0
-    db "JB",0,0,0
-    db "JAE",0,0
-    db "JE",0,0,0
-    db "JNE",0,0
-    db "JBE",0,0
-    db "JA",0,0,0
-    db "JS",0,0,0
-    db "JNS",0,0
-    db "JP",0,0,0
-    db "JNP",0,0
-    db "JL",0,0,0
-    db "JGE",0,0
-    db "JLE",0,0
-    db "JG",0,0,0
+    db "ADD",0,0,0,0,0
+    db "OR",0,0,0,0,0,0
+    db "ADC",0,0,0,0,0
+    db "SBB",0,0,0,0,0
+    db "AND",0,0,0,0,0
+    db "SUB",0,0,0,0,0
+    db "XOR",0,0,0,0,0
+    db "CMP",0,0,0,0,0
+    db "MOV",0,0,0,0,0
+    db "TEST",0,0,0,0
+    db "INC",0,0,0,0,0
+    db "DEC",0,0,0,0,0
+    db "PUSH",0,0,0,0
+    db "POP",0,0,0,0,0
+    db "NOT",0,0,0,0,0
+    db "NEG",0,0,0,0,0
+    db "MUL",0,0,0,0,0
+    db "DIV",0,0,0,0,0
+    db "NOP",0,0,0,0,0
+    db "HLT",0,0,0,0,0
+    db "RET",0,0,0,0,0
+    db "JMP",0,0,0,0,0
+    db "CALL",0,0,0,0
+    db "LOOP",0,0,0,0
+    db "JO",0,0,0,0,0,0
+    db "JNO",0,0,0,0,0
+    db "JB",0,0,0,0,0,0
+    db "JAE",0,0,0,0,0
+    db "JE",0,0,0,0,0,0
+    db "JNE",0,0,0,0,0
+    db "JBE",0,0,0,0,0
+    db "JA",0,0,0,0,0,0
+    db "JS",0,0,0,0,0,0
+    db "JNS",0,0,0,0,0
+    db "JP",0,0,0,0,0,0
+    db "JNP",0,0,0,0,0
+    db "JL",0,0,0,0,0,0
+    db "JGE",0,0,0,0,0
+    db "JLE",0,0,0,0,0
+    db "JG",0,0,0,0,0,0
+    db "IMUL",0,0,0,0
+    db "IDIV",0,0,0,0
+    db "SHL",0,0,0,0,0
+    db "SHR",0,0,0,0,0
+    db "SAR",0,0,0,0,0
+    db "MOVSB",0,0,0
+    db "MOVSW",0,0,0
+    db "CMPSB",0,0,0
+    db "CMPSW",0,0,0
+    db "STOSB",0,0,0
+    db "STOSW",0,0,0
+    db "LODSB",0,0,0
+    db "LODSW",0,0,0
+    db "SCASB",0,0,0
+    db "SCASW",0,0,0
+    db "CBW",0,0,0,0,0
+    db "CWD",0,0,0,0,0
+    db "PUSHF",0,0,0
+    db "POPF",0,0,0,0
+    db "CMC",0,0,0,0,0
+    db "CLC",0,0,0,0,0
+    db "STC",0,0,0,0,0
+    db "CLD",0,0,0,0,0
+    db "STD",0,0,0,0,0
 opcode_table:
-    db 1, 0, 1, 0, 1, 0, 1, 0, 2, 0, 2, 0, 0, 0, 0, 0 ; 00h
-    db 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 0, 0, 0, 0 ; 08h
-    db 1, 2, 1, 2, 1, 2, 1, 2, 2, 2, 2, 2, 0, 0, 0, 0 ; 10h
-    db 1, 3, 1, 3, 1, 3, 1, 3, 2, 3, 2, 3, 0, 0, 0, 0 ; 18h
+    db 1, 0, 1, 0, 1, 0, 1, 0, 2, 0, 2, 0, 14, 12, 14, 13 ; 00h
+    db 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 14, 12, 0, 0 ; 08h
+    db 1, 2, 1, 2, 1, 2, 1, 2, 2, 2, 2, 2, 14, 12, 14, 13 ; 10h
+    db 1, 3, 1, 3, 1, 3, 1, 3, 2, 3, 2, 3, 14, 12, 14, 13 ; 18h
     db 1, 4, 1, 4, 1, 4, 1, 4, 2, 4, 2, 4, 0, 0, 0, 0 ; 20h
     db 1, 5, 1, 5, 1, 5, 1, 5, 2, 5, 2, 5, 0, 0, 0, 0 ; 28h
     db 1, 6, 1, 6, 1, 6, 1, 6, 2, 6, 2, 6, 0, 0, 0, 0 ; 30h
@@ -68,21 +92,28 @@ opcode_table:
     db 6, 24, 6, 25, 6, 26, 6, 27, 6, 28, 6, 29, 6, 30, 6, 31 ; 70h
     db 6, 32, 6, 33, 6, 34, 6, 35, 6, 36, 6, 37, 6, 38, 6, 39 ; 78h
     db 8, 0, 8, 0, 0, 0, 8, 0, 9, 9, 9, 9, 0, 0, 0, 0 ; 80h
-    db 1, 8, 1, 8, 1, 8, 1, 8, 0, 0, 0, 0, 0, 0, 0, 0 ; 88h
+    db 1, 8, 1, 8, 1, 8, 1, 8, 15, 8, 0, 0, 15, 8, 0, 0 ; 88h
     db 5, 18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; 90h
-    db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; 98h
-    db 11, 8, 11, 8, 11, 8, 11, 8, 0, 0, 0, 0, 0, 0, 0, 0 ; A0h
-    db 2, 9, 2, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; A8h
+    db 5, 55, 5, 56, 0, 0, 0, 0, 5, 57, 5, 58, 0, 0, 0, 0 ; 98h
+    db 11, 8, 11, 8, 11, 8, 11, 8, 5, 45, 5, 46, 5, 47, 5, 48 ; A0h
+    db 2, 9, 2, 9, 5, 49, 5, 50, 5, 51, 5, 52, 5, 53, 5, 54 ; A8h
     db 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8 ; B0h
     db 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8 ; B8h
     db 0, 0, 0, 0, 0, 0, 5, 20, 0, 0, 0, 0, 10, 8, 10, 8 ; C0h
     db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; C8h
-    db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; D0h
+    db 16, 42, 16, 42, 16, 42, 16, 42, 0, 0, 0, 0, 0, 0, 0, 0 ; D0h
     db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; D8h
     db 0, 0, 0, 0, 6, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; E0h
     db 7, 22, 7, 21, 0, 0, 6, 21, 0, 0, 0, 0, 0, 0, 0, 0 ; E8h
-    db 0, 0, 0, 0, 0, 0, 0, 0, 5, 19, 0, 0, 12, 9, 12, 9 ; F0h
-    db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 10, 13, 10 ; F8h
+    db 0, 0, 0, 0, 0, 0, 0, 0, 5, 19, 5, 59, 12, 9, 12, 9 ; F0h
+    db 5, 60, 5, 61, 0, 0, 0, 0, 5, 62, 5, 63, 13, 10, 13, 10 ; F8h
+seg_names: db "ES",0,"CS",0,"SS",0,"DS",0
+seg_colon: db ":",0
+cl_name: db "CL",0
+one_name: db "1",0
+rep_name: db "REP ",0
+repe_name: db "REPE ",0
+repne_name: db "REPNE ",0
 reg16_names: db "AX",0,"CX",0,"DX",0,"BX",0,"SP",0,"BP",0,"SI",0,"DI",0
 reg8_names: db "AL",0,"CL",0,"DL",0,"BL",0,"AH",0,"CH",0,"DH",0,"BH",0
 ; 6-byte slots (longest: BX+SI).
@@ -119,6 +150,9 @@ d_reg: resd 1
 d_disp: resd 1
 d_imm: resd 1
 d_invalid: resb 1
+d_override: resb 1
+d_repeat: resb 1
+d_prefixes: resb 1
 
 section .text
 ; Fetch only within the originally loaded code region. Never change v_ip.
@@ -126,7 +160,7 @@ d_get8:
     mov ecx, [d_cursor]
     cmp ecx, [program_size]
     jae d_fetch_fail
-    lea rdx, [v_memory]
+    mov rdx, [v_code_ptr]
     movzx eax, byte [rdx+rcx]
     inc dword [d_cursor]
     clc
@@ -136,7 +170,7 @@ d_get16:
     lea eax, [rcx+1]
     cmp eax, [program_size]
     jae d_fetch_fail
-    lea rdx, [v_memory]
+    mov rdx, [v_code_ptr]
     movzx eax, word [rdx+rcx]
     add dword [d_cursor], 2
     clc
@@ -199,9 +233,50 @@ d_decode:
     mov dword [d_dst], -1
     mov dword [d_src], -1
     mov byte [d_invalid], 0
+    mov byte [d_override], 0xFF
+    mov byte [d_repeat], 0
+    mov byte [d_prefixes], 0
+d_prefix_fetch:
     call d_get8
     jc d_bad
+    cmp al, 0x26
+    je d_seg_prefix
+    cmp al, 0x2E
+    je d_seg_prefix
+    cmp al, 0x36
+    je d_seg_prefix
+    cmp al, 0x3E
+    je d_seg_prefix
+    cmp al, 0xF2
+    je d_rep_prefix
+    cmp al, 0xF3
+    je d_rep_prefix
+    jmp d_opcode_ready
+d_seg_prefix:
+    sub al, 0x26
+    shr al, 3
+    mov [d_override], al
+    jmp d_prefix_next
+d_rep_prefix:
+    mov [d_repeat], al
+d_prefix_next:
+    inc byte [d_prefixes]
+    cmp byte [d_prefixes], 8
+    jae d_bad
+    jmp d_prefix_fetch
+d_opcode_ready:
     mov [d_op], eax
+    cmp byte [d_repeat], 0
+    je d_opcode_no_rep
+    cmp al, 0xA4
+    jb d_bad
+    cmp al, 0xA7
+    jbe d_opcode_no_rep
+    cmp al, 0xAA
+    jb d_bad
+    cmp al, 0xAF
+    ja d_bad
+d_opcode_no_rep:
     mov ecx, eax
     and ecx, 1
     mov [d_width], ecx
@@ -236,7 +311,60 @@ d_decode:
     je d_group3
     cmp ecx, 13
     je d_group45
+    cmp ecx, 14
+    je d_seg_stack
+    cmp ecx, 15
+    je d_seg_mov
+    cmp ecx, 16
+    je d_shift
     jmp d_bad
+d_seg_stack:
+    mov eax, [d_op]
+    shr eax, 3
+    add eax, 11
+    mov [d_dst], eax
+    mov dword [d_width], 1
+    jmp d_done
+d_seg_mov:
+    mov dword [d_width], 1
+    call d_modrm
+    jc d_bad
+    mov eax, [d_reg]
+    cmp eax, 3
+    ja d_bad
+    add eax, 11
+    mov [d_src], eax
+    cmp dword [d_op], 0x8E
+    jne d_done
+    cmp eax, 12
+    je d_bad
+    xchg eax, [d_dst]
+    mov [d_src], eax
+    jmp d_done
+d_shift:
+    call d_modrm
+    jc d_bad
+    mov eax, [d_reg]
+    cmp eax, 4
+    je d_shift_shl
+    cmp eax, 5
+    je d_shift_shr
+    cmp eax, 7
+    jne d_bad
+    mov eax, 44
+    jmp d_shift_name
+d_shift_shl:
+    mov eax, 42
+    jmp d_shift_name
+d_shift_shr:
+    mov eax, 43
+d_shift_name:
+    mov [d_name], eax
+    mov dword [d_src], 16
+    test dword [d_op], 2
+    jz d_done
+    mov dword [d_src], 15
+    jmp d_done
 d_binary:
     call d_modrm
     jc d_bad
@@ -328,9 +456,19 @@ d_group3:
     je d_g3_neg
     cmp eax, 4
     je d_g3_mul
+    cmp eax, 5
+    je d_g3_imul
     cmp eax, 6
     je d_g3_div
+    cmp eax, 7
+    je d_g3_idiv
     jmp d_bad
+d_g3_imul:
+    mov dword [d_name], 40
+    jmp d_done
+d_g3_idiv:
+    mov dword [d_name], 41
+    jmp d_done
 d_g3_not:
     mov dword [d_name], 14
     jmp d_done
@@ -375,6 +513,12 @@ d_operand:
     je d_print_imm
     cmp edi, 10
     je d_print_target
+    cmp edi, 15
+    je d_print_cl
+    cmp edi, 16
+    je d_print_one
+    cmp edi, 11
+    jae d_print_segment
     lea rsi, [reg8_names]
     cmp dword [d_width], 0
     je d_print_reg
@@ -383,6 +527,16 @@ d_print_reg:
     lea rax, [rdi+rdi*2]
     add rsi, rax
     jmp print_z
+d_print_cl:
+    lea rsi, [cl_name]
+    jmp print_z
+d_print_one:
+    lea rsi, [one_name]
+    jmp print_z
+d_print_segment:
+    sub edi, 11
+    lea rsi, [seg_names]
+    jmp d_print_reg
 d_print_imm:
     mov eax, [d_imm]
     cmp dword [d_width], 0
@@ -403,6 +557,10 @@ d_print_mem:
     lea rsi, [word_open]
 d_mem_open:
     call print_z
+    cmp byte [d_override], 0xFF
+    je d_mem_effective
+    call d_print_override
+d_mem_effective:
     cmp dword [d_mod], 0
     jne d_mem_base
     cmp dword [d_rm], 6
@@ -441,6 +599,16 @@ d_mem_close:
     lea rsi, [close_bracket]
     jmp print_z
 
+; Print the selected override as ES: / CS: / SS: / DS:.
+d_print_override:
+    movzx eax, byte [d_override]
+    lea rsi, [seg_names]
+    lea rax, [rax+rax*2]
+    add rsi, rax
+    call print_z
+    lea rsi, [seg_colon]
+    jmp print_z
+
 disasm_one:
     push r12
     cmp edi, [program_size]
@@ -454,7 +622,7 @@ disasm_one:
     call print_z
     mov r12d, [d_start]
 d_raw_loop:
-    lea rdx, [v_memory]
+    mov rdx, [v_code_ptr]
     movzx eax, byte [rdx+r12]
     call print_hex8
     lea rsi, [space]
@@ -466,8 +634,37 @@ d_raw_loop:
     call print_z
     cmp byte [d_invalid], 0
     jne d_raw_fallback
+    ; For implicit string source operands (or redundant prefixes), show the
+    ; segment before the mnemonic; explicit memory operands show it inside [].
+    cmp byte [d_override], 0xFF
+    je d_render_repeat
+    cmp dword [d_dst], 8
+    je d_render_repeat
+    cmp dword [d_src], 8
+    je d_render_repeat
+    call d_print_override
+    lea rsi, [space]
+    call print_z
+d_render_repeat:
+    cmp byte [d_repeat], 0
+    je d_render_name
+    lea rsi, [repne_name]
+    cmp byte [d_repeat], 0xF2
+    je d_render_rep_name
+    lea rsi, [rep_name]
+    cmp dword [d_op], 0xA6
+    je d_render_repe
+    cmp dword [d_op], 0xA7
+    je d_render_repe
+    cmp dword [d_op], 0xAE
+    jb d_render_rep_name
+d_render_repe:
+    lea rsi, [repe_name]
+d_render_rep_name:
+    call print_z
+d_render_name:
     mov eax, [d_name]
-    imul eax, eax, 5
+    imul eax, eax, 8
     lea rsi, [mnemonics]
     add rsi, rax
     call print_z
@@ -491,7 +688,7 @@ d_raw_fallback:
     lea rsi, [unknown]
     call print_z
     mov eax, [d_start]
-    lea rdx, [v_memory]
+    mov rdx, [v_code_ptr]
     movzx eax, byte [rdx+rax]
     call print_hex8
     lea rsi, [unknown_note]

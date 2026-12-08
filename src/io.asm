@@ -3,13 +3,19 @@ bits 64
 default rel
 global print_z, print_hex8, print_hex16, print_hex32, read_command, read_hex16
 global print_span, capture_start, capture_end
+global print_hex20, read_hex20, print_segments
+extern v_segs
+%include "constants.inc"
 
 section .rodata
+seg_names: db "ES=",0,"CS=",0,"SS=",0,"DS=",0
+seg_space: db "  ",0
 hex_digits: db "0123456789ABCDEF"
 section .bss
 hex_buffer: resb 8
 input_byte: resb 1
 command:    resb 1
+hex_limit: resb 1
 ; Bounded output capture for the TUI (never used for terminal input).
 capture_on: resb 1
 alignb 8
@@ -65,6 +71,9 @@ print_hex8:
     jmp print_hex
 print_hex16:
     mov ecx, 4
+    jmp print_hex
+print_hex20:
+    mov ecx, 5
     jmp print_hex
 print_hex32:
     mov ecx, 8
@@ -125,6 +134,11 @@ input_done:
 ; Read a line of 1..4 hexadecimal digits, allowing CR before LF.
 ; Invalid or overlong input is drained. EAX=value, CF=0; invalid CF=1.
 read_hex16:
+    mov byte [hex_limit], 4
+    jmp hex_input_start
+read_hex20:
+    mov byte [hex_limit], 5
+hex_input_start:
     xor r8d, r8d
     xor r9d, r9d
     xor r10d, r10d
@@ -141,7 +155,7 @@ hex_read_char:
     je hex_input_end
     cmp al, 13
     je hex_read_char
-    cmp r9d, 4
+    cmp r9b, [hex_limit]
     jae hex_bad
     cmp al, '0'
     jb hex_bad
@@ -175,6 +189,29 @@ hex_input_end:
     ret
 hex_input_fail:
     stc
+    ret
+
+; Compact segment register line, without newline (shared by plain and TUI).
+print_segments:
+    push r12
+    push r13
+    xor r12d, r12d
+    lea r13, [v_segs]
+segment_print_loop:
+    lea rsi, [seg_names]
+    lea rsi, [rsi+r12*4]
+    call print_z
+    movzx eax, word [r13+r12*2]
+    call print_hex16
+    inc r12d
+    cmp r12d, 4
+    jae segment_print_end
+    lea rsi, [seg_space]
+    call print_z
+    jmp segment_print_loop
+segment_print_end:
+    pop r13
+    pop r12
     ret
 
 section .note.GNU-stack noalloc noexec nowrite progbits

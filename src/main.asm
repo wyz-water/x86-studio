@@ -12,15 +12,16 @@ extern disasm_one, disasm_list
 extern tui_requested, tui_active, tui_watch, tui_draw, tui_detail, tui_leave
 extern tui_clear_note, tui_set_note, tui_start_note, tui_end_note
 extern v_regs, v_ip, v_flags, v_memory, v_status, v_fault, v_count
-extern program_image, program_size
+extern program_image, program_size, v_segs, v_code_ptr, segmented_mode
+extern mem_read8, mem_read16, physical_address, print_hex20, read_hex20, print_segments
 extern print_z, print_hex8, print_hex16, print_hex32, read_command, read_hex16
 
 section .rodata
-banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.5.0",10,0
+banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.6.0",10,0
 help_text: db "s = step | r = run | x = reset | m = memory | q = quit",10
            db "d = disassemble IP | u = disassemble address | b = toggle breakpoint",10
            db "l = list breakpoints | c = clear breakpoints | h = history",10
-           db "t = dashboard | p = plain mode",10,0
+           db "t = dashboard | p = plain mode | w = physical memory",10,0
 prompt: db "x86> ",0
 separator: db 10,"------------------------------------------------------------",10,0
 register_names:
@@ -43,8 +44,13 @@ err_modrm: db "unsupported ModR/M extension",10,0
 err_divide: db "divide error (zero divisor or quotient overflow)",10,0
 err_unknown: db "unknown guest fault",10,0
 err_load: db "Error: cannot load a nonempty binary of at most 32768 bytes.",10,0
-usage: db "Usage: ./build/x86studio [--tui] [program.bin]",10,0
+usage: db "Usage: ./build/x86studio [--tui] [--segmented] [program.bin]",10,0
 tui_arg: db "--tui",0
+seg_arg: db "--segmented",0
+phys_prompt: db "Physical address (hex 00000-FFFFF): ",0
+phys_error: db "Invalid physical address; enter 1-5 hex digits.",10,0
+phys_text: db "PHYS[",0
+ds_phys_text: db "DS:offset physical address=",0
 limit_text: db "Run budget reached (10000 instructions); execution paused.",10,0
 address_prompt: db "Address (hex 0000-FFFF): ",0
 address_error: db "Invalid address; enter 1-4 hex digits.",10,0
@@ -62,26 +68,63 @@ extra_byte: resb 1
 
 section .text
 _start:
-    mov rax, [rsp]
-    cmp rax, 1
-    je use_demo
-    mov rdi, [rsp+16]
+    ; Parse optional flags in any order before one optional filename.
+    mov r12, [rsp]
+    lea r13, [rsp+16]
+    dec r12
+    xor r15d, r15d
+arg_loop:
+    test r12, r12
+    jz args_done
+    mov rdi, [r13]
     lea rsi, [tui_arg]
-    mov ecx, 6
-    cld
-    repe cmpsb
-    jne plain_args
+    call arg_equal
+    test eax, eax
+    jnz arg_tui
+    mov rdi, [r13]
+    lea rsi, [seg_arg]
+    call arg_equal
+    test eax, eax
+    jnz arg_segmented
+    mov rax, [r13]
+    cmp byte [rax], '-'
+    je show_usage
+    test r15, r15
+    jnz show_usage
+    mov r15, rax
+    jmp arg_next
+arg_tui:
+    cmp byte [tui_requested], 0
+    jne show_usage
     mov byte [tui_requested], 1
-    cmp qword [rsp], 2
-    je use_demo
-    cmp qword [rsp], 3
+    jmp arg_next
+arg_segmented:
+    cmp byte [segmented_mode], 0
     jne show_usage
-    mov r15, [rsp+24]
+    mov byte [segmented_mode], 1
+arg_next:
+    add r13, 8
+    dec r12
+    jmp arg_loop
+args_done:
+    test r15, r15
+    jz use_demo
     jmp open_program
-plain_args:
-    cmp qword [rsp], 2
-    jne show_usage
-    mov r15, [rsp+16]
+arg_equal:
+    mov al, [rdi]
+    cmp al, [rsi]
+    jne arg_diff
+    test al, al
+    jz arg_match
+    inc rdi
+    inc rsi
+    jmp arg_equal
+arg_match:
+    mov eax, 1
+    ret
+arg_diff:
+    xor eax, eax
+    ret
 open_program:
     ; sys_open(path, O_RDONLY, 0)
     mov eax, 2
@@ -175,6 +218,8 @@ command_loop:
     je do_run
     cmp al, 'm'
     je do_memory
+    cmp al, 'w'
+    je do_physical
     cmp al, 'x'
     je do_reset
     cmp al, 'd'
@@ -270,6 +315,15 @@ do_memory:
     jmp refresh
 memory_plain:
     mov r12d, eax
+    lea rsi, [ds_phys_text]
+    call print_z
+    movzx edi, word [v_segs+SEG_DS*2]
+    mov esi, r12d
+    call physical_address
+    mov eax, ecx
+    call print_hex20
+    lea rsi, [newline]
+    call print_z
     lea rsi, [mem_text]
     call print_z
     mov eax, r12d
@@ -277,9 +331,10 @@ memory_plain:
     lea rsi, [mem_close]
     call print_z
     mov r13d, 16
-    lea r14, [v_memory]
 memory_loop:
-    movzx eax, byte [r14 + r12]
+    movzx edi, word [v_segs+SEG_DS*2]
+    mov esi, r12d
+    call mem_read8
     call print_hex8
     lea rsi, [space]
     call print_z
@@ -287,6 +342,37 @@ memory_loop:
     dec r13d
     jnz memory_loop
     lea rsi, [newline]
+    call print_z
+    jmp command_loop
+do_physical:
+    call tui_detail
+    lea rsi, [phys_prompt]
+    call print_z
+    call read_hex20
+    jc physical_invalid
+    mov r12d, eax
+    lea rsi, [phys_text]
+    call print_z
+    mov eax, r12d
+    call print_hex20
+    lea rsi, [mem_close]
+    call print_z
+    mov r13d, 16
+    lea r14, [v_memory]
+physical_loop:
+    movzx eax, byte [r14+r12]
+    call print_hex8
+    lea rsi, [space]
+    call print_z
+    inc r12d
+    and r12d, PHYS_MASK
+    dec r13d
+    jnz physical_loop
+    lea rsi, [newline]
+    call print_z
+    jmp command_loop
+physical_invalid:
+    lea rsi, [phys_error]
     call print_z
     jmp command_loop
 memory_invalid:
@@ -418,6 +504,9 @@ show_byte_regs:
 byte_regs_done:
     lea rsi, [newline]
     call print_z
+    call print_segments
+    lea rsi, [newline]
+    call print_z
 
     lea rsi, [ip_text]
     call print_z
@@ -440,12 +529,9 @@ byte_regs_done:
 
     lea rsi, [stack_text]
     call print_z
-    movzx ecx, word [v_regs + REG_SP*2]
-    lea rdx, [v_memory]
-    mov al, [rdx + rcx]
-    inc cx
-    mov ah, [rdx + rcx]
-    movzx eax, ax
+    movzx edi, word [v_segs+SEG_SS*2]
+    movzx esi, word [v_regs+REG_SP*2]
+    call mem_read16
     call print_hex16
     lea rsi, [newline]
     call print_z
@@ -454,7 +540,7 @@ byte_regs_done:
     call print_z
     movzx r12d, word [v_ip]
     mov r13d, 6
-    lea r14, [v_memory]
+    mov r14, [v_code_ptr]
 show_byte_loop:
     cmp r12d, [program_size]
     jae show_state_end

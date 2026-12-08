@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.6.0
+
+- 虚拟物理内存扩展到 1 MiB，四个段寄存器、BP 默认 SS、段覆盖、SS:SP 栈及 20 位物理地址回绕。
+- `--segmented` 独立代码/数据/附加/栈段，默认模式仍兼容全部旧示例；`w` 物理内存查看、`m` DS 逻辑查看。CS 启动后固定。
+- 新增 IMUL/IDIV、CBW/CWD、SHL/SHR/SAR、PUSHF/POPF、STC/CLC/CMC/CLD/STD，以及 10 种字符串指令及 REP 前缀。
+- 自研汇编器、反汇编器、执行历史和 TUI 同步支持扩展语义。新增 segments、strings、signed、segstack 四个示例与中文设计文档。
+- 新增 41 组自动化测试；临时 GNU assembler 等价构建通过全部六套测试，原 NASM 源码待 WSL/CI 验收。
+
 ## v0.5.0
 
 - 新增 `tui.asm` 纯汇编 ANSI 仪表盘，支持 `--tui [program.bin]`、`t` 刷新/进入与 `p` 返回普通模式。

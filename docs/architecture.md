@@ -1,8 +1,8 @@
-# x86 Studio — v0.5.0 架构设计
+# x86 Studio — v0.6.0 架构设计
 
 ## 1. 边界
 
-宿主为 x86-64 Linux ELF64，NASM 汇编 + LD 链接，通过 syscall 完成 I/O。客体采用 8086 的部分真实指令编码与 64 KiB 平坦内存；不把客体字节作为宿主机器码直接执行。所有客体段基址简化为 0，偏移按 16 位回绕。代码从 0000h 开始，加载长度 1–32768 字节。取指限制在原始加载范围，数据读写可覆盖代码，复位恢复镜像。HLT 被简化为终止状态。
+宿主为 x86-64 Linux ELF64，NASM 汇编 + LD 链接，通过 syscall 完成 I/O。客体采用 8086 的部分真实指令编码与 1 MiB 分段物理内存；不把客体字节作为宿主机器码直接执行。默认四段为 0000h，`--segmented` 初始化 CS/DS/ES/SS 为 1000h/2000h/3000h/4000h。16 位偏移和 20 位物理地址分别回绕。CS 仅在启动和复位时初始化，不支持远控制流。代码从 CS:0000h 开始，长度 1–32768 字节，取指限制在原始加载范围；数据读写可覆盖代码，复位恢复镜像。HLT 被简化为终止状态。
 
 ## 2. 模块
 
@@ -55,7 +55,7 @@ flowchart TD
 
 r8 的字节偏移为 `(code & 3) * 2 + (code >> 2)`；r16 的字节偏移为 `code * 2`。例如 AX=1234h 时 AL=34h、AH=12h。写 AH=ABh 后 AX=AB34h。
 
-`v_ip` 为 16 位，`v_flags` 初始 0002h，建模 CF(0)、PF(2)、AF(4)、ZF(6)、SF(7)、OF(11)。`v_count` 只统计成功执行的指令。`program_image` 保存初始镜像，`v_memory` 为当前可修改状态。
+`v_segs` 按 ES/CS/SS/DS 编码顺序存储四个 word，`v_ip` 为 16 位，`v_flags` 初始 0002h，建模 CF(0)、PF(2)、AF(4)、ZF(6)、SF(7)、DF(10)、OF(11)。TF/IF 可通过 POPF 存储，但当前无中断/陷阱交付。`v_count` 只统计成功执行的指令。`program_image` 保存初始镜像，`v_memory` 为 1 MiB 当前物理内存，`v_code_ptr` 指向初始 CS 的代码基址。
 
 ## 4. 取指与译码
 
@@ -74,9 +74,9 @@ ModR/M 格式为 `mod[7:6] | reg[5:3] | r/m[2:0]`。mod=11 时 r/m 为寄存器�
 | 110 | disp16 直接地址 | BP+disp |
 | 111 | BX | BX+disp |
 
-mod=01 的 disp8 符号扩展，mod=10 的 disp16 按 16 位相加。有效地址在执行前求值。读写 word 采用两个 byte，因此 FFFFh 的下一个字节为 0000h。
+mod=01 的 disp8 符号扩展，mod=10 的 disp16 按 16 位相加。有效地址在执行前求值。读写 word 采用两个 byte，因此同段 FFFFh 的下一个字节偏移为 0000h。`physical_address` 计算 `((segment << 4) + offset) & 0xFFFFF`，BP 参与的内存有效地址默认 SS，其他默认 DS，段覆盖可改变选择。
 
-内部操作数描述符：0–7 为寄存器；`0x10000 | offset` 为内存；0x20000 为立即数（值存于 R10D）。R14D 保存操作宽度（0=byte，1=word），R12D/R13D 分别为目标/源描述符，R15D 保存 ALU 操作类别。`read_operand` 和 `write_operand` 集中处理位宽和内存映射，调用时不改变客体 FLAGS。R12–R15 与 RBX 作为宿主 callee-saved 寄存器在 cpu_step 中保存恢复。
+内部操作数描述符：0–7 为寄存器；`0x10000 | offset` 为内存；0x20000 为立即数（值存于 R10D）。R14D 保存操作宽度（0=byte，1=word），R12D/R13D 分别为目标/源描述符，R15D 保存 ALU 操作类别。`read_operand` 和 `write_operand` 集中处理位宽和内存映射（`ea_seg` 存本次有效段值），调用时不改变客体 FLAGS。R12–R15 与 RBX 作为宿主 callee-saved 寄存器在 cpu_step 中保存恢复。
 
 ## 5. 支持编码表（十六进制）
 
@@ -92,6 +92,15 @@ mod=01 的 disp8 符号扩展，mod=10 的 disp16 按 16 位相加。有效地�
 | 84/85, A8/A9, F6/F7 /0 | TEST r/m,r / 累加器立即数 / r/m 立即数 |
 | F6/F7 /2, /3 | NOT / NEG |
 | F6/F7 /4, /6 | MUL / DIV（无符号） |
+| F6/F7 /5, /7 | IMUL / IDIV（有符号） |
+| 8C, 8E | 段寄存器 MOV（不允许写 CS） |
+| 06/0E/16/1E, 07/17/1F | PUSH/POP 段寄存器（CS 仅 PUSH） |
+| 26/2E/36/3E | ES/CS/SS/DS 段覆盖前缀 |
+| D0–D3 /4, /5, /7 | SHL / SHR / SAR，次数 1 或 CL |
+| A4–A7, AA–AF | MOVS、CMPS、STOS、LODS、SCAS 的 byte/word 形式 |
+| F2/F3 | REPNE / REP、REPE 字符串重复前缀 |
+| 98, 99, 9C, 9D | CBW、CWD、PUSHF、POPF |
+| F5, F8, F9, FC, FD | CMC、CLC、STC、CLD、STD |
 | 40–47, 48–4F | INC / DEC r16 |
 | FE/FF /0, /1 | INC / DEC r/m8 或 r/m16 |
 | 50–57, 58–5F | PUSH / POP r16 |
@@ -101,24 +110,27 @@ mod=01 的 disp8 符号扩展，mod=10 的 disp16 按 16 位相加。有效地�
 | E8, C3 | CALL rel16 / RET |
 | 90, F4 | NOP / HLT |
 
-未列出的形式不支持。比如 FF /2（间接 CALL）、/4（间接 JMP）和 /6（内存 PUSH）仍然报告故障；也不支持 C2（RET imm16）、段操作、前缀、移位及 IMUL/IDIV。
+未列出的形式不支持。比如 FF /2（间接 CALL）、/4（间接 JMP）和 /6（内存 PUSH）仍然报告故障；也不支持 C2（RET imm16）、远跳转、远调用、循环移位 ROL/ROR/RCL/RCR、中断或其他未列出的指令。
 
 ## 6. ALU 与 FLAGS
 
 宿主使用相同位宽的算术指令计算客体结果，然后 `pushfq` 提取真实算术标志，按掩码 08D5h 更新客体 FLAGS。ADC/SBB 在实际运算之前通过 BT 恢复客体 CF；INC/DEC 的掩码 08D4h 保留原 CF。CMP/TEST 不写回，MOV/NOT 不改标志。逻辑指令的 AF 未定义，本项目约定为 0。
 
-MUL 对 8 位形式将 AL×操作数写入 AX；16 位形式将 AX×操作数写入 DX:AX。高半部分非零时 CF、OF 置位，其余未定义标志保留。DIV 以 AX（8 位形式）或 DX:AX（16 位形式）为被除数，写商 AL/AX 和余数 AH/DX。除法先检查除数，再用 32 位除法计算完整商，验证商是否适合客体位宽后才写回，防止宿主除零异常。DIV 的未定义标志保留。
+MUL 对 8 位形式将 AL×操作数写入 AX；16 位形式将 AX×操作数写入 DX:AX。高半部分非零时 CF、OF 置位，其余未定义标志保留。DIV 以 AX（8 位形式）或 DX:AX（16 位形式）为被除数，写商 AL/AX 和余数 AH/DX。除法先检查除数，再用 32 位除法计算完整商，验证商是否适合客体位宽后才写回，防止宿主除零异常。DIV 的未定义标志保留。新增 IMUL 用符号扩展后乘法并检查结果是否适合有符号低半部，IDIV 使用宿主 64 位运算并检查商范围后写回；详见 [扩展指令](segmented.md)。
 
 ## 7. 堆栈与控制流
 
-PUSH/POP 使用 SP 作为 16 位内存偏移，每次移动两个字节，保存/读取小端序 word；PUSH SP 使用原始 8086 递减后的 SP。近 CALL 压入已读完位移的返回 IP，随后加上 rel16；RET 弹出返回 IP。Jcc 读取客体 FLAGS，短相对位移从下一条指令地址开始计算。LOOP 递减 CX 并在非零时跳转，不影响 FLAGS。
+PUSH/POP 使用 SS:SP 作为逻辑地址，每次移动两个字节，保存/读取小端序 word；PUSH SP 使用原始 8086 递减后的 SP。近 CALL 压入已读完位移的返回 IP，随后加上 rel16；RET 弹出返回 IP。Jcc 读取客体 FLAGS，短相对位移从下一条指令地址开始计算。LOOP 递减 CX 并在非零时跳转，不影响 FLAGS。
 
 ## 8. 调试、故障和验证
 
-READY / HALTED / FAULT 三种状态，故障码区分 opcode、取指、未支持的 ModR/M 扩展、除法错误。`r` 使用 10000 条指令的单次预算；达到预算保留 READY。`m` 由 `read_hex16` 解析 1–4 个十六进制字符，再显示 16 个连续字节；读操作不改变客体状态。
+READY / HALTED / FAULT 三种状态，故障码区分 opcode、取指、未支持的 ModR/M 扩展、除法错误。`r` 使用 10000 条指令的单次预算；达到预算保留 READY。`m` 由 `read_hex16` 解析 1–4 个十六进制字符，再显示 DS:offset 的 16 个字节；`w` 输入 1–5 位物理地址，直接显示 16 个物理字节。读操作不改变客体状态。
 
 原冒烟测试覆盖内置循环、堆栈、分支、复位、加载限制及运行预算。扩展测试使用固定机器码以及新客体示例验证位宽、寻址、ALU、MUL/DIV、故障和内存查看。详见 `tests/extended.sh`。v0.2.0 已在用户 WSL 环境通过原冒烟及扩展测试。v0.3.0 增加汇编器独立测试，当前环境的等价 GNU 汇编构建通过原有及新增测试；本次原始 NASM 编译仍需 WSL/CI 验证。
 
 ## 9. 后续接口
 
 v0.3.0 已新增 `build/x86asm`：详见 [自研汇编器设计与语法](assembler.md)。宿主源码仍由 NASM 构建，客体源代码可由自研汇编器独立生成二进制，不需要调用外部 NASM。模拟器 `build/x86studio` 的二进制加载接口保持不变。v0.4.0 已新增只读反汇编、软件地址断点与环形执行历史。反汇编器采用独立表驱动译码，支持当前 CPU 的编码子集；调试器包装 cpu_step，保持 CPU 核心不变。详见 [调试器设计](debugger.md)。13 组新增测试与原三套测试均在等价 GNU 汇编构建中通过，仍需原生 NASM 验收。v0.5.0 已增加可选 ANSI 分区 TUI（`--tui`），读取同一虚拟 CPU 与调试历史，普通模式保持兼容。详见 [TUI 设计](tui.md)。
+
+
+v0.6.0 同时扩展 CPU、汇编器、反汇编器、调试历史和 TUI，以共享 1 MiB 内存模型并保持原命令兼容。详见 [分段内存与扩展指令](segmented.md)。

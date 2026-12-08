@@ -1,4 +1,4 @@
-# x86asm 自研汇编器设计与语法（v0.3.0）
+# x86asm 自研汇编器设计与语法（v0.6.0）
 
 ## 1. 设计目标与边界
 
@@ -54,6 +54,8 @@ flowchart TD
 | --- | --- |
 | 16 位寄存器 | AX CX DX BX SP BP SI DI |
 | 8 位寄存器 | AL CL DL BL AH CH DH BH |
+| 段寄存器 | ES CS SS DS（只允许受支持的 MOV/PUSH/POP 组合） |
+| 段覆盖 | `[es:bx+si]`、`word [ss:bp]`、`es rep movsb` |
 | 数字 | `123`、`0x1234`、`1234h`、`0FFh`，可有正负号；十六进制后缀写法必须以数字开头 |
 | 立即数范围 | byte: -128..255；word: -32768..65535 |
 | 内存 | `[0x2000]`、`[bx]`、`[bp]`、`[si]`、`[di]`、`[bx+si]`、`[bx+di]`、`[bp+si]`、`[bp+di]` |
@@ -62,9 +64,9 @@ flowchart TD
 | 跳转 | `jmp label`、`jmp short label`、`call label`、`jne label`、`loop label`；目标可用标签或非负数值绝对偏移 |
 | 伪指令 | `bits 16`、`org 0`（在发出字节前）、`db 1,2,3`、`dw 0x1234,-1` |
 
-指令族：MOV；ADD、OR、ADC、SBB、AND、SUB、XOR、CMP、TEST；INC、DEC、NOT、NEG、MUL、DIV；PUSH、POP（仅 r16）；JMP、CALL、RET、LOOP；16 种 Jcc 及常用同义助记符；NOP、HLT。二操作数允许寄存器与寄存器、寄存器与内存、内存与寄存器、寄存器/明确宽度内存与立即数，实际编码受指令语义限制；禁止内存到内存、8/16 位宽度不匹配等组合。MUL/DIV 使用隐含累加器语义。
+指令族：MOV；ADD、OR、ADC、SBB、AND、SUB、XOR、CMP、TEST；INC、DEC、NOT、NEG、MUL、DIV；PUSH、POP（仅 r16）；JMP、CALL、RET、LOOP；16 种 Jcc 及常用同义助记符；NOP、HLT；CBW/CWD、SHL/SHR/SAR（SAL 同义）、STC/CLC/CMC/CLD/STD、MOVSB/W、CMPSB/W、STOSB/W、LODSB/W、SCASB/W 及 REP/REPE/REPNE。二操作数允许寄存器与寄存器、寄存器与内存、内存与寄存器、寄存器/明确宽度内存与立即数，实际编码受指令语义限制；禁止内存到内存、8/16 位宽度不匹配等组合。MUL/DIV 使用隐含累加器语义。
 
-不支持：宏、`%include`、字符串数据、EQU/TIMES、复杂算术表达式、局部标签、标签作普通立即数或内存地址、段寄存器、段覆盖、32/64 位客体模式、重定位/链接、未实现的 CPU 指令。它不是完整 NASM 替代品。
+不支持：宏、`%include`、字符串数据、EQU/TIMES、复杂算术表达式、局部标签、标签作普通立即数或内存地址、远跳转和远调用、32/64 位客体模式、重定位/链接、未实现的 CPU 指令。它不是完整 NASM 替代品。
 
 ## 5. 编码实例与答辩要点
 
@@ -95,3 +97,6 @@ done:  hlt
 `make test` 先构建外部 NASM 示例和两个宿主程序，再用自研汇编器构建 `build/self/*.bin`，运行原冒烟、23 组扩展指令和 37 组汇编器测试。精确字节测试采用固定的人工机器码预期值；端到端测试检查虚拟 CPU 的寄存器、FLAGS、堆栈与内存结果；错误测试验证诊断、非零退出和旧输出保留。
 
 当前交付环境使用等价 GNU assembler Intel 语法进行宿主构建和测试，所有三套测试均通过。原始 NASM 版本请在 WSL/CI 中执行 `make clean && make test` 作最终验收。
+
+
+新增语法的机器码与边界测试见 `tests/segmented.sh`。移位次数只允许 1 或 CL；不支持 MOV CS、POP CS 和多操作数 IMUL。字符串前缀语法为 `rep movsb`、`repe cmpsw`、`repne scasb`，可在前面写段覆盖（例如 `es rep movsw`）。详细语义见 [分段内存与扩展指令](segmented.md)。
