@@ -1,4 +1,4 @@
-# x86 Studio — v0.2.0 架构设计
+# x86 Studio — v0.3.0 架构设计
 
 ## 1. 边界
 
@@ -8,8 +8,10 @@
 
 ```mermaid
 flowchart TD
-    A[Guest ASM source] --> B[External NASM]
+    A[Guest ASM source] --> B[Self assembler: assembler.asm]
+    A --> K[External NASM: comparison]
     B --> C[Raw machine code]
+    K --> C
     C --> D[Loader and debugger: main.asm]
     D --> E[CPU state: cpu.asm]
     E --> F[Fetch opcode and ModR/M]
@@ -22,6 +24,7 @@ flowchart TD
 
 | 文件 | 责任 |
 | --- | --- |
+| `assembler.asm` | 独立 ELF64 汇编器：词法扫描、操作数解析、符号表、两遍编码与诊断 |
 | `cpu.asm` | 客体状态，取指、操作数寻址、译码、执行、标志、堆栈与故障 |
 | `main.asm` | 入口、加载、控制、状态与内存查看 |
 | `io.asm` | Linux 系统调用、十六进制格式化、命令/地址输入 |
@@ -106,8 +109,8 @@ PUSH/POP 使用 SP 作为 16 位内存偏移，每次移动两个字节，保存
 
 READY / HALTED / FAULT 三种状态，故障码区分 opcode、取指、未支持的 ModR/M 扩展、除法错误。`r` 使用 10000 条指令的单次预算；达到预算保留 READY。`m` 由 `read_hex16` 解析 1–4 个十六进制字符，再显示 16 个连续字节；读操作不改变客体状态。
 
-原冒烟测试覆盖内置循环、堆栈、分支、复位、加载限制及运行预算。扩展测试使用固定机器码以及新客体示例验证位宽、寻址、ALU、MUL/DIV、故障和内存查看。详见 `tests/extended.sh`。本次环境的 GNU 汇编等价验证通过，原始 NASM 编译仍需 WSL/CI 验证。
+原冒烟测试覆盖内置循环、堆栈、分支、复位、加载限制及运行预算。扩展测试使用固定机器码以及新客体示例验证位宽、寻址、ALU、MUL/DIV、故障和内存查看。详见 `tests/extended.sh`。v0.2.0 已在用户 WSL 环境通过原冒烟及扩展测试。v0.3.0 增加汇编器独立测试，当前环境的等价 GNU 汇编构建通过原有及新增测试；本次原始 NASM 编译仍需 WSL/CI 验证。
 
 ## 9. 后续接口
 
-v0.3.0 自研汇编器建议分为 lexer/parser、符号表、两遍编码和错误诊断；宿主程序仍使用 NASM 构建。v0.4.0 引入反汇编与断点，并尽量复用译码规则。v0.5.0 构建 ANSI 分区 TUI。此处为规划，不是本版本已实现功能。
+v0.3.0 已新增 `build/x86asm`：详见 [自研汇编器设计与语法](assembler.md)。宿主源码仍由 NASM 构建，客体源代码可由自研汇编器独立生成二进制，不需要调用外部 NASM。模拟器 `build/x86studio` 的二进制加载接口保持不变。v0.4.0 计划引入反汇编与断点，并尽量复用译码规则；v0.5.0 计划构建 ANSI 分区 TUI。

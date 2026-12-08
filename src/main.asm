@@ -11,7 +11,7 @@ extern program_image, program_size
 extern print_z, print_hex8, print_hex16, print_hex32, read_command, read_hex16
 
 section .rodata
-banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.2.0",10,0
+banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.3.0",10,0
 help_text: db "s = step | r = run | x = reset | m = memory | q = quit",10,0
 prompt: db "x86> ",0
 separator: db 10,"------------------------------------------------------------",10,0

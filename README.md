@@ -2,9 +2,9 @@
 
 **基于 x86 汇编语言的虚拟处理器与可视化调试系统**
 
-> 汇编语言课程设计 · v0.2.0 — 扩展指令集与内存寻址
+> 汇编语言课程设计 · v0.3.0 — 自研两遍扫描汇编器
 
-x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级模拟器。宿主为 x86-64 Linux（或 Windows WSL2）。客体机器码由模拟器逐条取指、译码和执行，不作为宿主本机代码运行。
+x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级模拟器和独立的两遍扫描汇编器 `x86asm`。宿主为 x86-64 Linux（或 Windows WSL2）。客体机器码由模拟器逐条取指、译码和执行，不作为宿主本机代码运行。
 
 ## 快速开始
 
@@ -15,7 +15,7 @@ make
 ./build/x86studio
 ```
 
-VS Code 可安装微软 WSL 扩展，在 WSL 环境打开本项目并使用内置终端运行这些命令。`make` 会构建 ELF64 宿主程序，并用 NASM 将 `examples/` 里的 16 位客体源码编译为裸二进制文件。项目不依赖 C、Python 或 JavaScript 运行库；Makefile、Shell 测试和 CI 只参与构建验证。
+VS Code 可安装微软 WSL 扩展，在 WSL 环境打开本项目并使用内置终端运行这些命令。`make` 会构建 `build/x86studio`（虚拟 CPU）和 `build/x86asm`（自研汇编器）两个 ELF64 宿主程序，并保留用 NASM 构建的 `build/examples/` 客体示例作为独立对照。`make self-examples` 则用自研汇编器生成 `build/self/` 下的示例机器码。项目不依赖 C、Python 或 JavaScript 运行库；Makefile、Shell 测试和 CI 只参与构建验证。
 
 ## 使用方法
 
@@ -62,14 +62,26 @@ MEM[2010]: 1E  00 ...
 
 输入 `r` 后，16×16÷17 的预期商为 AL=0Fh（15），余数为 AH=01h，AX=010Fh。AL/AH 与 AX 共享同一虚拟寄存器存储，不是独立变量。
 
-### 自己编写客体程序
+### 自己编写并汇编客体程序（v0.3.0）
 
 ```bash
-nasm -f bin examples/sum.asm -o build/sum.bin
-./build/x86studio build/sum.bin
+./build/x86asm examples/factorial.asm build/factorial.bin
+od -An -v -tx1 build/factorial.bin
+./build/x86studio build/factorial.bin
 ```
 
-仅使用下表支持的编码形式。代码从偏移 0000h 运行；未支持 ELF/EXE/COM 装载语义、操作系统启动或客体系统调用。
+此处不调用外部 NASM 来汇编客体程序；`x86asm` 直接解析源代码并产生真实的 8086 指令字节。启动模拟器后，输入 `r` 运行，再输入 `m` 与 `2100` 查看结果。预期 `AX=0078`（120）、`CX=0000`、`SP=FFFE`，内存 `MEM[2100]: 78  00 ...`。
+
+也可用 NASM 生成同一客体程序，比较机器码及执行结果：
+
+```bash
+nasm -f bin examples/factorial.asm -o build/factorial-nasm.bin
+./build/x86studio build/factorial-nasm.bin
+```
+
+两种汇编器可能选择不同但等价的指令编码，因此机器码长度不一定相同。自研汇编器使用固定编码策略，不做跳转松弛或立即数缩短优化。详情见 [自研汇编器设计与语法](docs/assembler.md)。
+
+代码从偏移 0000h 运行；未支持 ELF/EXE/COM 装载语义、操作系统启动或客体系统调用。
 
 ## 已实现功能
 
@@ -82,7 +94,8 @@ nasm -f bin examples/sum.asm -o build/sum.bin
 - [x] 单步、连续运行、复位、寄存器与内存查看
 - [x] 裸机器码加载、运行预算、故障 IP 恢复
 - [x] 原冒烟测试及 23 组扩展测试
-- [ ] 自研汇编器
+- [x] 自研两遍扫描汇编器：8/16 位操作数、全局标签、相对跳转、指令编码、DB/DW、错误行号
+- [x] 37 组自研汇编器测试（机器码、端到端运行、异常输入及容量限制）
 - [ ] 断点、反汇编和执行历史
 - [ ] 彩色分区 TUI
 - [ ] 分段内存、中断、移位和有符号乘除法等可选扩展
@@ -117,11 +130,14 @@ make test
 ```text
 PASS: all smoke tests
 PASS: all 23 extended instruction tests
+PASS: all 37 assembler tests
 ```
 
 空文件和超大文件会被测试脚本故意传入，测试现在捕获并检查预期错误信息。扩展测试覆盖高低字节别名、溢出和进位、全部有效地址组合、正负位移、小端序跨界写入、立即数、逻辑和乘除法、除法故障、子程序、循环、跳转、截断指令、内存查看及新增示例。
 
-**验证说明：** 本次生成环境没有 NASM。使用临时转换为 GNU assembler Intel 语法的等价宿主代码，并以 GNU assembler 构建客体示例，在 Linux x86-64 上运行了原冒烟和 23 组扩展测试，两套均通过。最终 NASM 原始源码需在你的 WSL 或 GitHub Actions 中运行 `make test` 验证。GitHub Actions 配置沿用初始版本，尚未在远程运行本次更新。
+新增 `tests/assembler.sh` 覆盖精确机器码、所有寄存器编码、有效地址、16 种 Jcc、标签前后向跳转、原五个示例及新增阶乘示例、语法诊断、文件与容量边界。测试同时保留外部汇编器生成的示例和自研汇编器生成的示例，避免只验证自身输出。
+
+**验证说明：** 以已通过用户 WSL 测试的 v0.2.0 发布包为基线。当前生成环境缺少 NASM，使用临时转换为 GNU assembler Intel 语法的等价宿主源码完成 Linux x86-64 构建，并用 GNU assembler 生成对照客体示例。原冒烟、23 组扩展、37 组汇编器测试均通过；未在本次环境直接执行 NASM 或远程 GitHub Actions。请在 WSL 执行 `make clean && make test` 确认原始 NASM 源码和完整构建。
 
 宿主源码调试：
 
@@ -145,21 +161,26 @@ x86-studio/
 ├── Makefile
 ├── README.md
 ├── CHANGELOG.md
-├── docs/architecture.md
+├── docs/
+│   ├── architecture.md
+│   └── assembler.md
 ├── examples/
 │   ├── branch.asm
 │   ├── flags.asm
+│   ├── factorial.asm
 │   ├── memory.asm
 │   ├── muldiv.asm
 │   └── sum.asm
 ├── src/
+│   ├── assembler.asm
 │   ├── constants.inc
 │   ├── cpu.asm
 │   ├── io.asm
 │   └── main.asm
 └── tests/
     ├── smoke.sh
-    └── extended.sh
+    ├── extended.sh
+    └── assembler.sh
 ```
 
 ## 版本路线
