@@ -1,0 +1,292 @@
+; x86 Studio starter terminal debugger.
+; Entry point uses the Linux process stack, not a C runtime.
+bits 64
+default rel
+%include "constants.inc"
+
+global _start
+extern cpu_reset, cpu_step
+extern v_regs, v_ip, v_flags, v_memory, v_status, v_fault, v_count
+extern program_image, program_size
+extern print_z, print_hex8, print_hex16, print_hex32, read_command
+
+section .rodata
+banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.1.0",10,0
+help_text: db "s = step | r = run | x = reset | q = quit",10,0
+prompt: db "x86> ",0
+separator: db 10,"------------------------------------------------------------",10,0
+register_names:
+    db "AX=",0,"CX=",0,"DX=",0,"BX=",0
+    db "SP=",0,"BP=",0,"SI=",0,"DI=",0
+space: db "  ",0
+newline: db 10,0
+ip_text: db "IP=",0
+flags_text: db "FLAGS=",0
+count_text: db "COUNT=",0
+next_text: db "NEXT: ",0
+stack_text: db "STACK[SP]=",0
+status_ready: db "STATUS=READY",10,0
+status_halt: db "STATUS=HALTED",10,0
+status_fault: db "STATUS=FAULT  ",0
+err_opcode: db "unsupported opcode",10,0
+err_fetch: db "instruction fetch outside loaded code",10,0
+err_modrm: db "unsupported ModR/M addressing mode",10,0
+err_unknown: db "unknown guest fault",10,0
+err_load: db "Error: cannot load a nonempty binary of at most 32768 bytes.",10,0
+usage: db "Usage: ./build/x86studio [program.bin]",10,0
+limit_text: db "Run budget reached (10000 instructions); execution paused.",10,0
+bye: db "Goodbye.",10,0
+
+; Built-in program: sum 5+4+3+2+1, then transfer result via stack.
+demo:
+    db 0xB8,0,0, 0xB9,5,0, 0x01,0xC8, 0x49,0x75,0xFB,0x50,0x5B,0xF4
+demo_end:
+
+section .bss
+extra_byte: resb 1
+
+section .text
+_start:
+    mov rax, [rsp]
+    cmp rax, 1
+    je use_demo
+    cmp rax, 2
+    jne show_usage
+
+    ; sys_open(argv[1], O_RDONLY, 0)
+    mov eax, 2
+    mov rdi, [rsp + 16]
+    xor esi, esi
+    xor edx, edx
+    syscall
+    test rax, rax
+    js load_error
+    mov r12, rax                   ; file descriptor
+    xor r13d, r13d                 ; bytes loaded
+
+load_loop:
+    mov edx, MAX_PROGRAM
+    sub edx, r13d
+    jz check_file_end
+    xor eax, eax
+    mov rdi, r12
+    lea rsi, [program_image]
+    add rsi, r13
+    syscall
+    test rax, rax
+    js close_error
+    jz finish_load
+    add r13d, eax
+    jmp load_loop
+check_file_end:
+    xor eax, eax
+    mov rdi, r12
+    lea rsi, [extra_byte]
+    mov edx, 1
+    syscall
+    test rax, rax
+    jne close_error
+finish_load:
+    mov eax, 3
+    mov rdi, r12
+    syscall
+    test r13d, r13d
+    jz load_error
+    mov [program_size], r13d
+    jmp initialize
+
+close_error:
+    mov eax, 3
+    mov rdi, r12
+    syscall
+load_error:
+    lea rsi, [err_load]
+    call print_z
+    jmp exit_error
+show_usage:
+    lea rsi, [usage]
+    call print_z
+exit_error:
+    mov edi, 1
+    mov eax, 60
+    syscall
+
+use_demo:
+    cld
+    lea rsi, [demo]
+    lea rdi, [program_image]
+    mov ecx, demo_end - demo
+    mov [program_size], ecx
+    rep movsb
+initialize:
+    call cpu_reset
+    lea rsi, [banner]
+    call print_z
+    lea rsi, [help_text]
+    call print_z
+refresh:
+    call show_state
+command_loop:
+    lea rsi, [prompt]
+    call print_z
+    call read_command
+    cmp al, 'q'
+    je exit_ok
+    cmp al, 's'
+    je do_step
+    cmp al, 'r'
+    je do_run
+    cmp al, 'x'
+    je do_reset
+    test al, al
+    jz command_loop
+    lea rsi, [help_text]
+    call print_z
+    jmp command_loop
+do_step:
+    call cpu_step
+    jmp refresh
+do_reset:
+    call cpu_reset
+    jmp refresh
+do_run:
+    mov r14d, RUN_LIMIT
+run_loop:
+    cmp byte [v_status], READY
+    jne refresh
+    call cpu_step
+    dec r14d
+    jnz run_loop
+    cmp byte [v_status], READY
+    jne refresh
+    lea rsi, [limit_text]
+    call print_z
+    jmp refresh
+exit_ok:
+    lea rsi, [bye]
+    call print_z
+    xor edi, edi
+    mov eax, 60
+    syscall
+
+; Display guest state. R12-R14 are used as local loop counters only.
+show_state:
+    push r12
+    push r13
+    push r14
+    lea rsi, [separator]
+    call print_z
+    cmp byte [v_status], HALTED
+    je show_halted
+    cmp byte [v_status], FAULT
+    je show_fault
+    lea rsi, [status_ready]
+    call print_z
+    jmp show_registers
+show_halted:
+    lea rsi, [status_halt]
+    call print_z
+    jmp show_registers
+show_fault:
+    lea rsi, [status_fault]
+    call print_z
+    cmp byte [v_fault], ERR_OPCODE
+    je show_opcode_error
+    cmp byte [v_fault], ERR_FETCH
+    je show_fetch_error
+    cmp byte [v_fault], ERR_MODRM
+    je show_modrm_error
+    lea rsi, [err_unknown]
+    jmp print_fault
+show_opcode_error:
+    lea rsi, [err_opcode]
+    jmp print_fault
+show_fetch_error:
+    lea rsi, [err_fetch]
+    jmp print_fault
+show_modrm_error:
+    lea rsi, [err_modrm]
+print_fault:
+    call print_z
+
+show_registers:
+    xor r12d, r12d
+    lea r13, [register_names]
+    lea r14, [v_regs]
+show_reg_loop:
+    mov rsi, r13
+    call print_z
+    movzx eax, word [r14 + r12*2]
+    call print_hex16
+    inc r12d
+    add r13, 4
+    cmp r12d, 4
+    je reg_line_end
+    cmp r12d, 8
+    je reg_last
+    lea rsi, [space]
+    call print_z
+    jmp show_reg_loop
+reg_line_end:
+    lea rsi, [newline]
+    call print_z
+    jmp show_reg_loop
+reg_last:
+    lea rsi, [newline]
+    call print_z
+
+    lea rsi, [ip_text]
+    call print_z
+    movzx eax, word [v_ip]
+    call print_hex16
+    lea rsi, [space]
+    call print_z
+    lea rsi, [flags_text]
+    call print_z
+    movzx eax, word [v_flags]
+    call print_hex16
+    lea rsi, [space]
+    call print_z
+    lea rsi, [count_text]
+    call print_z
+    mov eax, [v_count]
+    call print_hex32
+    lea rsi, [newline]
+    call print_z
+
+    lea rsi, [stack_text]
+    call print_z
+    movzx ecx, word [v_regs + REG_SP*2]
+    lea rdx, [v_memory]
+    mov al, [rdx + rcx]
+    inc cx
+    mov ah, [rdx + rcx]
+    movzx eax, ax
+    call print_hex16
+    lea rsi, [newline]
+    call print_z
+
+    lea rsi, [next_text]
+    call print_z
+    movzx r12d, word [v_ip]
+    mov r13d, 6
+    lea r14, [v_memory]
+show_byte_loop:
+    cmp r12d, [program_size]
+    jae show_state_end
+    movzx eax, byte [r14 + r12]
+    call print_hex8
+    lea rsi, [space]
+    call print_z
+    inc r12d
+    dec r13d
+    jnz show_byte_loop
+show_state_end:
+    lea rsi, [newline]
+    call print_z
+    pop r14
+    pop r13
+    pop r12
+    ret
+
+section .note.GNU-stack noalloc noexec nowrite progbits

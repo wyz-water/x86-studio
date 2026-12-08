@@ -1,0 +1,24 @@
+; Intel register encoding order (r16)
+%define REG_AX 0
+%define REG_CX 1
+%define REG_DX 2
+%define REG_BX 3
+%define REG_SP 4
+%define REG_BP 5
+%define REG_SI 6
+%define REG_DI 7
+
+%define MEM_SIZE 65536
+%define MAX_PROGRAM 32768
+%define RUN_LIMIT 10000
+
+%define READY 0
+%define HALTED 1
+%define FAULT 2
+
+%define ERR_OPCODE 1
+%define ERR_FETCH 2
+%define ERR_MODRM 3
+
+%define ARITH_MASK 0x08D5
+%define INCDEC_MASK 0x08D4
