@@ -9,6 +9,7 @@ extern v_regs, v_ip, v_flags, v_memory, v_status, v_fault, v_count, program_size
 extern v_segs, mem_read8, mem_read16, print_segments
 extern device_preview, guest_exited, guest_exit_code
 extern dbg_recent, dbg_has_breakpoint, dbg_resume, break_count, disasm_one
+extern adv_watch_hit
 extern print_z, print_span, print_hex8, print_hex16, print_hex32, capture_start, capture_end
 
 section .rodata
@@ -22,8 +23,8 @@ red: db 27,"[1;31m",0
 green: db 27,"[1;32m",0
 nl: db 10,0
 bar: db "-------------------------------------------------------------------------------",0
-app_title: db "x86 STUDIO / v0.8.0 / 8086 DEBUGGER",0
-keys: db "r Run s Step x Reset b Break m Mem w Phys h Trace i IDE v Screen q Quit",0
+app_title: db "x86 STUDIO / v0.9.0 / 8086 DEBUGGER",0
+keys: db "r Run s Step z Reverse n Over g Out b Break m Mem i IDE q Quit ! Help",0
 code_head: db "01  DISASSEMBLY / from IP",0
 reg_head: db "02  REGISTERS (* changed)",0
 legend: db "> next   * breakpoint   d: full code",0
@@ -36,6 +37,7 @@ wait_note: db "Guest waiting for input: k queues ASCII line; r/s resumes.",0
 halted: db "STATUS=HALTED",0
 fault: db "STATUS=FAULT ",0
 paused: db "STATUS=BREAKPOINT",0
+watched: db "STATUS=WATCHPOINT",0
 segnames: db "ES=",0,"CS=",0,"SS=",0,"DS=",0
 regnames: db "AX=",0,"CX=",0,"DX=",0,"BX=",0,"SP=",0,"BP=",0,"SI=",0,"DI=",0
 bytenames: db "AL=",0,"AH=",0,"CL=",0,"CH=",0,"DL=",0,"DH=",0,"BL=",0,"BH=",0
@@ -62,7 +64,7 @@ unknown_op: db "--",0
 zero_bit: db "0",0
 one_bit: db "1",0
 fault_note: db "Guest fault. h: history; x: reset. Fault code shown in status.",0
-hint: db "Enter a command | t Refresh  p Plain  l List breaks  c Clear breaks",0
+hint: db "! Advanced help | y Watchpoint  ? Teach  j Calls  t Refresh  p Plain",0
 detail_head: db "x86 STUDIO / DETAILS   (t: return to dashboard, p: plain mode)",10,10,0
 small: db 10,"TUI needs an interactive terminal of at least 80 columns x 24 rows; using plain mode. Resize and type t.",10,0
 
@@ -199,11 +201,18 @@ tui_draw:
     je draw_halt
     cmp byte [v_status], WAIT_INPUT
     je draw_wait
+    cmp byte [adv_watch_hit], 0
+    jne draw_watched
     cmp dword [dbg_resume], -1
     jne draw_paused
     lea rsi, [green]
     call print_z
     lea rsi, [ready]
+    jmp draw_status
+draw_watched:
+    lea rsi, [changed]
+    call print_z
+    lea rsi, [watched]
     jmp draw_status
 draw_paused:
     lea rsi, [changed]

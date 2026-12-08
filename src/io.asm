@@ -20,7 +20,7 @@ hex_limit: resb 1
 capture_on: resb 1
 alignb 8
 capture_len: resd 1
-capture_buf: resb 512
+capture_buf: resb 16384
 
 section .text
 ; RSI points to a NUL-terminated string. Clobbers caller-saved registers.
@@ -40,7 +40,7 @@ print_span:
     syscall
     ret
 
-; Capture up to 511 bytes, keeping a trailing NUL. Non-nesting API.
+; Capture up to 16383 bytes, keeping a trailing NUL. Non-nesting API.
 capture_start:
     mov byte [capture_on], 1
     mov dword [capture_len], 0
@@ -53,7 +53,7 @@ capture_end:
     ret
 capture_write:
     mov ecx, [capture_len]
-    mov eax, 511
+    mov eax, 16383
     sub eax, ecx
     cmp edx, eax
     cmova edx, eax

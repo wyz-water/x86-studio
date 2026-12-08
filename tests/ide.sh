@@ -158,7 +158,7 @@ esc=$(printf '\033')
 raw=$(printf 'a\nmov ax,5\nhlt\n.end\ng\ns\ni\nl\n1\nq\nr\nq\ny\n' | timeout 15s script -q -e -c 'stty rows 25 cols 100; ./build/x86studio --ide --tui' /dev/null)
 output=$(printf '%s' "$raw" | sed "s/${esc}\\[[0-9;]*[mHJK]//g" | tr -d '\r')
 expect 'SOURCE IDE'
-expect 'x86 STUDIO / v0.8.0 / 8086 DEBUGGER'
+expect 'x86 STUDIO / v0.9.0 / 8086 DEBUGGER'
 expect 'AX=*0005'
 expect '1: mov ax,5'
 expect 'STATUS=HALTED'

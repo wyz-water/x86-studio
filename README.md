@@ -2,7 +2,7 @@
 
 **基于 x86 汇编语言的虚拟处理器与可视化调试系统**
 
-> 汇编语言课程设计 · v0.8.0 — 一体化汇编开发环境
+> 汇编语言课程设计 · v0.9.0 — 高级调试与逆向执行
 
 x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级模拟器、共享的两遍扫描汇编器 `x86asm` 和一体化源码编辑/构建/调试环境，并提供机器码反汇编、客体断点、执行历史及彩色 ANSI 终端仪表盘、教学型 BIOS/DOS 中断与虚拟外设。宿主为 x86-64 Linux（或 Windows WSL2）。客体机器码由模拟器逐条取指、译码和执行，不作为宿主本机代码运行。
 
@@ -16,6 +16,19 @@ make
 ```
 
 VS Code 可安装微软 WSL 扩展，在 WSL 环境打开本项目并使用内置终端运行这些命令。`make` 会构建 `build/x86studio`（虚拟 CPU）和 `build/x86asm`（自研汇编器）两个 ELF64 宿主程序，并保留用 NASM 构建的 `build/examples/` 客体示例作为独立对照。`make self-examples` 则用自研汇编器生成 `build/self/` 下的示例机器码。项目不依赖 C、Python 或 JavaScript 运行库；Makefile、Shell 测试和 CI 只参与构建验证。
+
+## v0.9.0：高级调试与逆向执行
+
+新增 `advanced.asm`，在调试器中输入 `!` 查看全部高级命令。`z` 撤销最近一次执行尝试，32槽环形快照同时恢复 CPU、1 MiB 客体物理内存、虚拟屏幕、键盘队列、退出状态及调用栈。`y/a` 设置或清除一个物理字节值变化监视点，`e/f` 编辑寄存器及物理字节，`n/g` Step Over/Out，`j` 查看近调用栈，`o` 导出最多32条现存历史，`?` 展示真实指令级教学执行过程。
+
+```bash
+make clean && make test
+./build/x86studio --tui --segmented build/self/reverse_demo.bin
+```
+
+输入 `y`、`20200`、`t`、`r`：监视点在内存写入后暂停，物理地址20200h从00变为34；按 `z` 恢复写入前状态，再 `r` 重放。`a` 清除监视点；`r` 运行至停止，`v` 查看虚拟屏幕。`examples/nested_calls.asm` 演示多层 CALL/RET。两个新文件是外部示例，IDE 内置清单仍为13项。IDE 测试已修复用户自建示例导致编号错位的问题。
+
+逆向执行为有界完整状态快照（约32.25 MiB BSS），成功编辑、键盘注入、复位或加载新程序建立回滚边界；不回滚宿主文件或编辑器操作。监视点只检测执行前后净字节值变化。调用栈只跟踪受支持的近 CALL/RET（64帧）；教学过程不是硬件周期仿真。详见 [高级调试器设计与答辩演示](docs/advanced.md)。
 
 ## v0.8.0：一体化汇编 IDE
 
@@ -216,7 +229,10 @@ nasm -f bin examples/factorial.asm -o build/factorial-nasm.bin
 - [x] 单 ASCII 字符字面量及 INT 机器码生成/反汇编
 - [x] 33 组虚拟设备专项测试
 - [x] 内置源码编辑器、13 个内嵌示例、直接调用汇编器和一体化加载调试
-- [x] 13 组 IDE 集成测试
+- [x] 13 组 IDE 集成测试（内置示例固定清单）
+- [x] 32 步 CPU/物理内存/虚拟外设/调用栈快照式逆向执行
+- [x] 物理字节监视点、状态编辑、Step Over/Out、近调用栈、教学单步与历史导出
+- [x] 25 组高级调试专项测试
 
 ### 指令支持范围
 
@@ -259,6 +275,7 @@ PASS: all 10 TUI test groups
 PASS: all 41 segmented/extended ISA test groups
 PASS: all 33 virtual device test groups
 PASS: all 13 IDE test groups
+PASS: all 25 advanced debugger test groups
 ```
 
 空文件和超大文件会被测试脚本故意传入，测试现在捕获并检查预期错误信息。扩展测试覆盖高低字节别名、溢出和进位、全部有效地址组合、正负位移、小端序跨界写入、立即数、逻辑和乘除法、除法故障、子程序、循环、跳转、截断指令、内存查看及新增示例。
@@ -275,7 +292,9 @@ PASS: all 13 IDE test groups
 
 `tests/ide.sh` 增加 13 组端到端测试，验证内置与独立汇编器结果一致、语法错误恢复、文件与容量边界、嵌入示例、客体隔离、虚拟设备和 TUI 切换。
 
-**验证说明：** 本版基于 v0.7.0 发布包，当前生成环境未安装 NASM。使用临时 GNU assembler Intel 语法转换后的等价宿主构建、独立 GNU 16 位客体汇编与自研汇编器通过全部八套测试（170 组专项测试，另有基础冒烟测试）。原 NASM 源码尚需在 WSL/CI 执行 `make clean && make test` 原生验收。
+`tests/advanced.sh` 的25组测试覆盖32步回滚边界、跨段内存、REP、虚拟设备、错误状态、调用栈、监视点、状态编辑、教学单步、历史导出和 TUI。
+
+**验证说明：** 本版基于 v0.8.0 发布包及 v0.8.1 的 IDE 测试修复，当前生成环境未安装 NASM。使用临时 GNU assembler Intel 语法转换后的等价宿主构建、独立 GNU 16 位客体汇编与自研汇编器执行一次干净构建，全部九套测试通过（195组专项测试，另有基础冒烟测试）。额外加入 `examples/hello.asm` 模拟用户自定义文件时也通过，验证 IDE 测试修复。临时验证工具、客体二进制及自建 hello.asm 不在交付包内。原始 NASM 源码尚需在 WSL/CI 执行 `make clean && make test` 原生验收。
 
 宿主源码调试：
 
@@ -306,7 +325,8 @@ x86-studio/
 │   ├── tui.md
 │   ├── segmented.md
 │   ├── devices.md
-│   └── ide.md
+│   ├── ide.md
+│   └── advanced.md
 ├── examples/
 │   ├── branch.asm
 │   ├── flags.asm
@@ -320,7 +340,9 @@ x86-studio/
 │   ├── sum.asm
 │   ├── bios_hello.asm
 │   ├── dos_greet.asm
-│   └── keyboard.asm
+│   ├── keyboard.asm
+│   ├── reverse_demo.asm
+│   └── nested_calls.asm
 ├── src/
 │   ├── assembler.asm
 │   ├── assembler_entry.asm
@@ -332,7 +354,8 @@ x86-studio/
 │   ├── disasm.asm
 │   ├── io.asm
 │   ├── main.asm
-│   └── tui.asm
+│   ├── tui.asm
+│   └── advanced.asm
 └── tests/
     ├── smoke.sh
     ├── extended.sh
@@ -341,7 +364,8 @@ x86-studio/
     ├── tui.sh
     ├── segmented.sh
     ├── devices.sh
-    └── ide.sh
+    ├── ide.sh
+    └── advanced.sh
 ```
 
 ## 版本路线

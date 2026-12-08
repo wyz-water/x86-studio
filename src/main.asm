@@ -6,6 +6,9 @@ default rel
 
 global _start
 extern cpu_reset
+extern adv_clear_undo, adv_reverse, adv_watch_set, adv_watch_clear, adv_watch_hit
+extern adv_edit_reg, adv_edit_mem, adv_depth, adv_valid, adv_frames
+extern adv_trace_export, adv_teach, adv_help
 extern ide_menu, ide_confirm_exit
 extern device_keys, device_show, guest_exited, guest_exit_code
 extern dbg_init, dbg_reset, dbg_step, dbg_toggle, dbg_list, dbg_clear, dbg_history
@@ -19,12 +22,16 @@ extern mem_read8, mem_read16, physical_address, print_hex20, read_hex20, print_s
 extern print_z, print_hex8, print_hex16, print_hex32, read_command, read_hex16
 
 section .rodata
-banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.8.0",10,0
+banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.9.0",10,0
 help_text: db "s = step | r = run | x = reset | m = memory | q = quit",10
            db "d = disassemble IP | u = disassemble address | b = toggle breakpoint",10
            db "l = list breakpoints | c = clear breakpoints | h = history",10
            db "t = dashboard | p = plain mode | w = physical memory",10
-           db "k = queue guest keyboard input | v = virtual display | i = source IDE",10,0
+           db "k = queue guest keyboard input | v = virtual display | i = source IDE",10
+           db "z = reverse | n = step over | g = step out | ! = advanced help",10,0
+step_target_text: db "Step target reached.",10,0
+step_unavailable: db "No active tracked near-call frame (or tracking lost).",10,0
+step_tracking_lost: db "Call tracking lost; advanced run paused.",10,0
 prompt: db "x86> ",0
 separator: db 10,"------------------------------------------------------------",10,0
 register_names:
@@ -75,6 +82,8 @@ demo_end:
 section .bss
 extra_byte: resb 1
 start_ide: resb 1
+alignb 4
+run_target_depth: resd 1
 
 section .text
 _start:
@@ -267,6 +276,28 @@ command_loop:
     je do_video
     cmp al, 'i'
     je do_ide
+    cmp al, 'z'
+    je do_reverse
+    cmp al, 'y'
+    je do_watch_set
+    cmp al, 'a'
+    je do_watch_clear
+    cmp al, 'e'
+    je do_edit_reg
+    cmp al, 'f'
+    je do_edit_mem
+    cmp al, 'n'
+    je do_over
+    cmp al, 'g'
+    je do_out
+    cmp al, 'j'
+    je do_frames
+    cmp al, 'o'
+    je do_export_trace
+    cmp al, '?'
+    je do_teach
+    cmp al, '!'
+    je do_adv_help
     test al, al
     jnz unknown_command
     cmp byte [tui_active], 0
@@ -303,8 +334,12 @@ do_keys:
     call tui_detail
     call device_keys
     test eax, eax
+    jz keys_rejected
+    ; External keyboard injection is a reverse boundary, not an instruction.
+    call adv_clear_undo
     lea rsi, [keys_good_note]
-    jnz keys_note
+    jmp keys_note
+keys_rejected:
     lea rsi, [keys_bad_note]
 keys_note:
     call tui_set_note
@@ -314,10 +349,53 @@ do_video:
     call device_show
     jmp command_loop
 do_step:
-    call tui_clear_note
+    call tui_start_note
     mov dword [dbg_resume], -1
+    mov byte [adv_watch_hit], 0
     call dbg_step
+    call tui_end_note
     jmp refresh
+do_reverse:
+    call tui_start_note
+    call adv_reverse
+    call tui_end_note
+    jmp refresh
+do_watch_set:
+    call tui_detail
+    call adv_watch_set
+    jmp command_loop
+do_watch_clear:
+    call tui_start_note
+    call adv_watch_clear
+    call tui_end_note
+    jmp refresh
+do_edit_reg:
+    call tui_detail
+    call adv_edit_reg
+    call show_state
+    jmp command_loop
+do_edit_mem:
+    call tui_detail
+    call adv_edit_mem
+    call show_state
+    jmp command_loop
+do_frames:
+    call tui_detail
+    call adv_frames
+    jmp command_loop
+do_export_trace:
+    call tui_detail
+    call adv_trace_export
+    jmp command_loop
+do_teach:
+    call tui_detail
+    call adv_teach
+    call show_state
+    jmp command_loop
+do_adv_help:
+    call tui_detail
+    call adv_help
+    jmp command_loop
 do_disasm:
     call tui_detail
     movzx edi, word [v_ip]
@@ -447,8 +525,49 @@ do_reset:
     call cpu_reset
     call dbg_reset
     jmp refresh
+; Step over ignores the initial breakpoint like single-step. If a near CALL
+; actually pushes a tracked frame, continue until that depth unwinds.
+do_over:
+    call tui_start_note
+    mov dword [run_target_depth], -1
+    cmp byte [v_status], READY
+    jne run_done
+    mov r13d, [adv_depth]
+    mov dword [dbg_resume], -1
+    call dbg_step
+    cmp byte [v_status], READY
+    jne run_done
+    cmp byte [adv_watch_hit], 0
+    jne run_done
+    cmp byte [adv_valid], 0
+    je run_lost
+    cmp [adv_depth], r13d
+    jbe run_done
+    mov [run_target_depth], r13d
+    call dbg_run_begin
+    mov r14d, RUN_LIMIT-1
+    jmp run_loop
+do_out:
+    call tui_start_note
+    cmp byte [v_status], READY
+    jne out_unavailable
+    cmp byte [adv_valid], 0
+    je out_unavailable
+    mov eax, [adv_depth]
+    test eax, eax
+    jz out_unavailable
+    dec eax
+    mov [run_target_depth], eax
+    jmp run_begin
+out_unavailable:
+    lea rsi, [step_unavailable]
+    call print_z
+    jmp run_done
 do_run:
     call tui_start_note
+    mov dword [run_target_depth], -1
+run_begin:
+    mov byte [adv_watch_hit], 0
     call dbg_run_begin
     mov r14d, RUN_LIMIT
 run_loop:
@@ -458,13 +577,34 @@ run_loop:
     test eax, eax
     jnz run_done
     call dbg_step
+    cmp byte [adv_watch_hit], 0
+    jne run_done
+    cmp byte [v_status], READY
+    jne run_done
+    cmp dword [run_target_depth], -1
+    je run_next
+    cmp byte [adv_valid], 0
+    je run_lost
+    mov eax, [adv_depth]
+    cmp eax, [run_target_depth]
+    jbe run_reached
+run_next:
     dec r14d
     jnz run_loop
     cmp byte [v_status], READY
     jne run_done
     lea rsi, [limit_text]
     call print_z
+    jmp run_done
+run_reached:
+    lea rsi, [step_target_text]
+    call print_z
+    jmp run_done
+run_lost:
+    lea rsi, [step_tracking_lost]
+    call print_z
 run_done:
+    mov dword [run_target_depth], -1
     call tui_end_note
     jmp refresh
 exit_ok:

@@ -9,6 +9,8 @@ default rel
 
 global cpu_reset, cpu_step
 extern device_reset, device_interrupt
+extern adv_call_push, adv_call_pop
+global cpu_state_end, v_last_ip
 global v_regs, v_ip, v_flags, v_memory, v_status, v_fault, v_count
 global program_image, program_size
 global v_code_ptr, segmented_mode
@@ -31,6 +33,7 @@ v_last_ip:     resw 1
 v_status:      resb 1
 v_fault:       resb 1
 v_count:       resd 1
+cpu_state_end:
 program_size:  resd 1
 alignb 16
 program_image: resb MAX_PROGRAM
@@ -1307,11 +1310,16 @@ op_near:
     mov r12d, eax
     mov ax, [v_ip]
     call stack_push
+    movzx edi, word [v_ip]
+    lea esi, [rdi+r12]
+    call adv_call_push
     mov eax, r12d
     jmp branch_taken
 op_ret:
     call stack_pop
     mov [v_ip], ax
+    movzx edi, ax
+    call adv_call_pop
     jmp step_done
 branch_taken:
     add [v_ip], ax

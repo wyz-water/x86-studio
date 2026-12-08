@@ -5,6 +5,7 @@ bits 64
 default rel
 %include "constants.inc"
 global ide_menu, ide_confirm_exit
+global get_path, save_file
 extern assemble_buffer, program_image, program_size
 extern print_z, print_span, print_hex8, print_hex16
 %define EDIT_MAX 262144
@@ -12,7 +13,7 @@ extern print_z, print_span, print_hex8, print_hex16
 %define PATH_MAX_IDE 1024
 
 section .rodata
-menu_title: db 10,"=== x86 STUDIO / v0.8.0 / SOURCE IDE ===",10,0
+menu_title: db 10,"=== x86 STUDIO / v0.9.0 / SOURCE IDE ===",10,0
 menu_help: db "n New   o Open   f Examples   s Save source",10
            db "a Append/paste   e Replace line   d Delete line   l List source",10
            db "b Assemble   m Machine code   z Export binary",10

@@ -5,6 +5,8 @@ default rel
 global dbg_init, dbg_reset, dbg_step, dbg_toggle, dbg_list, dbg_clear, dbg_history
 global dbg_run_begin, dbg_check_break, dbg_resume
 global dbg_recent, dbg_has_breakpoint, break_count
+global dbg_rewind, dbg_barrier
+extern adv_reset, adv_init, adv_capture, adv_after_step, adv_clear_undo
 extern cpu_step, v_regs, v_flags, v_ip, v_memory, v_status, v_fault, v_count, program_size
 extern v_segs, v_code_ptr
 extern print_z, print_hex8, print_hex16, print_hex32
@@ -52,13 +54,19 @@ history: resb HISTORY_CAP*RECORD_SIZE
 section .text
 ; Reset history but preserve breakpoints on guest reset.
 dbg_reset:
+    call adv_reset
+    jmp dbg_barrier
+; Reset trace after explicit edits, not breakpoints.
+dbg_barrier:
+    call adv_clear_undo
     mov dword [history_head], 0
     mov dword [history_size], 0
     mov dword [dbg_resume], -1
     mov dword [run_skip], -1
     ret
 dbg_init:
-    call dbg_reset
+    call adv_init
+    call dbg_barrier
     jmp dbg_clear_silent
 dbg_clear_silent:
     cld
@@ -167,11 +175,24 @@ dbg_no_hit:
     xor eax, eax
     ret
 
+; Remove the newest history entry after restoring its pre-state.
+dbg_rewind:
+    cmp dword [history_size], 0
+    je rewind_resume
+    dec dword [history_head]
+    and dword [history_head], HISTORY_CAP-1
+    dec dword [history_size]
+rewind_resume:
+    mov dword [dbg_resume], -1
+    mov dword [run_skip], -1
+    ret
+
 ; Record active execution attempts, including guest faults. Preserve host callee-saved regs.
 dbg_step:
     cmp byte [v_status], READY
     jne dbg_step_inactive
     push r12
+    call adv_capture
     mov eax, [history_head]
     shl eax, 6
     lea r12, [history]
@@ -218,6 +239,7 @@ dbg_step_execute:
     jae dbg_step_done
     inc dword [history_size]
 dbg_step_done:
+    call adv_after_step
     pop r12
 dbg_step_inactive:
     ret

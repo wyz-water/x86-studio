@@ -8,6 +8,7 @@ default rel
 %include "constants.inc"
 global device_reset, device_interrupt, device_show, device_preview, device_keys
 global guest_exited, guest_exit_code, keyboard_count
+global device_state_begin, device_state_end
 extern v_regs, v_segs, v_flags, v_status, mem_read8
 extern print_z, print_span, print_hex8, print_hex16
 %define VIDEO_COLS 80
@@ -32,6 +33,7 @@ keys_ok: db "Keyboard input queued.",10,0
 keys_bad: db "Invalid input or keyboard FIFO full; no bytes queued.",10,0
 
 section .bss
+device_state_begin:
 video_cells: resb VIDEO_SIZE
 video_cursor: resd 1
 keyboard: resb KEY_CAP
@@ -42,6 +44,7 @@ input_line: resb KEY_CAP
 input_char: resb 1
 guest_exited: resb 1
 guest_exit_code: resb 1
+device_state_end:
 
 section .text
 device_reset:

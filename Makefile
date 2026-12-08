@@ -1,7 +1,7 @@
 NASM ?= nasm
 LD ?= ld
 BUILD := build
-SOURCES := src/main.asm src/cpu.asm src/io.asm src/disasm.asm src/debugger.asm src/tui.asm src/devices.asm src/ide.asm src/assembler.asm
+SOURCES := src/main.asm src/cpu.asm src/io.asm src/disasm.asm src/debugger.asm src/tui.asm src/devices.asm src/ide.asm src/assembler.asm src/advanced.asm
 OBJECTS := $(patsubst src/%.asm,$(BUILD)/%.o,$(SOURCES))
 EXAMPLES := $(patsubst examples/%.asm,$(BUILD)/examples/%.bin,$(wildcard examples/*.asm))
 SELF_EXAMPLES := $(patsubst examples/%.asm,$(BUILD)/self/%.bin,$(wildcard examples/*.asm))
@@ -48,6 +48,7 @@ test: all self-examples
 	sh tests/segmented.sh
 	sh tests/devices.sh
 	sh tests/ide.sh
+	sh tests/advanced.sh
 
 clean:
 	rm -rf $(BUILD)
