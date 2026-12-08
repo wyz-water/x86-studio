@@ -5,14 +5,19 @@ default rel
 %include "constants.inc"
 
 global _start
-extern cpu_reset, cpu_step
+extern cpu_reset
+extern dbg_init, dbg_reset, dbg_step, dbg_toggle, dbg_list, dbg_clear, dbg_history
+extern dbg_run_begin, dbg_check_break, dbg_resume
+extern disasm_one, disasm_list
 extern v_regs, v_ip, v_flags, v_memory, v_status, v_fault, v_count
 extern program_image, program_size
 extern print_z, print_hex8, print_hex16, print_hex32, read_command, read_hex16
 
 section .rodata
-banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.3.0",10,0
-help_text: db "s = step | r = run | x = reset | m = memory | q = quit",10,0
+banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.4.0",10,0
+help_text: db "s = step | r = run | x = reset | m = memory | q = quit",10
+           db "d = disassemble IP | u = disassemble address | b = toggle breakpoint",10
+           db "l = list breakpoints | c = clear breakpoints | h = history",10,0
 prompt: db "x86> ",0
 separator: db 10,"------------------------------------------------------------",10,0
 register_names:
@@ -126,6 +131,7 @@ use_demo:
     rep movsb
 initialize:
     call cpu_reset
+    call dbg_init
     lea rsi, [banner]
     call print_z
     lea rsi, [help_text]
@@ -146,14 +152,56 @@ command_loop:
     je do_memory
     cmp al, 'x'
     je do_reset
+    cmp al, 'd'
+    je do_disasm
+    cmp al, 'u'
+    je do_disasm_at
+    cmp al, 'b'
+    je do_breakpoint
+    cmp al, 'l'
+    je do_breaklist
+    cmp al, 'c'
+    je do_breakclear
+    cmp al, 'h'
+    je do_history
     test al, al
     jz command_loop
     lea rsi, [help_text]
     call print_z
     jmp command_loop
 do_step:
-    call cpu_step
+    mov dword [dbg_resume], -1
+    call dbg_step
     jmp refresh
+do_disasm:
+    movzx edi, word [v_ip]
+    call disasm_list
+    jmp command_loop
+do_disasm_at:
+    lea rsi, [address_prompt]
+    call print_z
+    call read_hex16
+    jc memory_invalid
+    mov edi, eax
+    call disasm_list
+    jmp command_loop
+do_breakpoint:
+    lea rsi, [address_prompt]
+    call print_z
+    call read_hex16
+    jc memory_invalid
+    mov edi, eax
+    call dbg_toggle
+    jmp command_loop
+do_breaklist:
+    call dbg_list
+    jmp command_loop
+do_breakclear:
+    call dbg_clear
+    jmp command_loop
+do_history:
+    call dbg_history
+    jmp command_loop
 do_memory:
     lea rsi, [address_prompt]
     call print_z
@@ -185,13 +233,18 @@ memory_invalid:
     jmp command_loop
 do_reset:
     call cpu_reset
+    call dbg_reset
     jmp refresh
 do_run:
+    call dbg_run_begin
     mov r14d, RUN_LIMIT
 run_loop:
     cmp byte [v_status], READY
     jne refresh
-    call cpu_step
+    call dbg_check_break
+    test eax, eax
+    jnz refresh
+    call dbg_step
     dec r14d
     jnz run_loop
     cmp byte [v_status], READY
@@ -343,6 +396,13 @@ show_byte_loop:
 show_state_end:
     lea rsi, [newline]
     call print_z
+    cmp byte [v_status], READY
+    jne show_state_return
+    movzx edi, word [v_ip]
+    cmp edi, [program_size]
+    jae show_state_return
+    call disasm_one
+show_state_return:
     pop r14
     pop r13
     pop r12
