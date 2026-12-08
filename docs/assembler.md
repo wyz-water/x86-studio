@@ -1,4 +1,4 @@
-# x86asm 自研汇编器设计与语法（v0.6.0）
+# x86asm 自研汇编器设计与语法（v0.7.0）
 
 ## 1. 设计目标与边界
 
@@ -57,16 +57,17 @@ flowchart TD
 | 段寄存器 | ES CS SS DS（只允许受支持的 MOV/PUSH/POP 组合） |
 | 段覆盖 | `[es:bx+si]`、`word [ss:bp]`、`es rep movsb` |
 | 数字 | `123`、`0x1234`、`1234h`、`0FFh`，可有正负号；十六进制后缀写法必须以数字开头 |
+| 单字符立即数 | `'A'`、`'a'`、`' '`（单可打印 ASCII，大小写保留；单引号用数字 39） |
 | 立即数范围 | byte: -128..255；word: -32768..65535 |
 | 内存 | `[0x2000]`、`[bx]`、`[bp]`、`[si]`、`[di]`、`[bx+si]`、`[bx+di]`、`[bp+si]`、`[bp+di]` |
 | 位移 | `[bx+si-2]`、`[bp+di+256]`、`[0x2000+bx]`；最多一个数值项；支持 -32768..65535 |
 | 宽度 | 与寄存器配对时推导位宽；内存立即数或单操作数内存需要 `byte [..]` 或 `word [..]` |
 | 跳转 | `jmp label`、`jmp short label`、`call label`、`jne label`、`loop label`；目标可用标签或非负数值绝对偏移 |
-| 伪指令 | `bits 16`、`org 0`（在发出字节前）、`db 1,2,3`、`dw 0x1234,-1` |
+| 伪指令 | `bits 16`、`org 0`（在发出字节前）、`db 1,2,3`、`db 'H','i'`、`dw 0x1234,-1` |
 
-指令族：MOV；ADD、OR、ADC、SBB、AND、SUB、XOR、CMP、TEST；INC、DEC、NOT、NEG、MUL、DIV；PUSH、POP（仅 r16）；JMP、CALL、RET、LOOP；16 种 Jcc 及常用同义助记符；NOP、HLT；CBW/CWD、SHL/SHR/SAR（SAL 同义）、STC/CLC/CMC/CLD/STD、MOVSB/W、CMPSB/W、STOSB/W、LODSB/W、SCASB/W 及 REP/REPE/REPNE。二操作数允许寄存器与寄存器、寄存器与内存、内存与寄存器、寄存器/明确宽度内存与立即数，实际编码受指令语义限制；禁止内存到内存、8/16 位宽度不匹配等组合。MUL/DIV 使用隐含累加器语义。
+指令族：MOV；ADD、OR、ADC、SBB、AND、SUB、XOR、CMP、TEST；INC、DEC、NOT、NEG、MUL、DIV；PUSH、POP（仅 r16）；JMP、CALL、RET、LOOP；16 种 Jcc 及常用同义助记符；NOP、HLT、INT imm8；CBW/CWD、SHL/SHR/SAR（SAL 同义）、STC/CLC/CMC/CLD/STD、MOVSB/W、CMPSB/W、STOSB/W、LODSB/W、SCASB/W 及 REP/REPE/REPNE。二操作数允许寄存器与寄存器、寄存器与内存、内存与寄存器、寄存器/明确宽度内存与立即数，实际编码受指令语义限制；禁止内存到内存、8/16 位宽度不匹配等组合。MUL/DIV 使用隐含累加器语义。
 
-不支持：宏、`%include`、字符串数据、EQU/TIMES、复杂算术表达式、局部标签、标签作普通立即数或内存地址、远跳转和远调用、32/64 位客体模式、重定位/链接、未实现的 CPU 指令。它不是完整 NASM 替代品。
+不支持：宏、`%include`、多字符字符串数据、EQU/TIMES、复杂算术表达式、局部标签、标签作普通立即数或内存地址、远跳转和远调用、32/64 位客体模式、重定位/链接、未实现的 CPU 指令。它不是完整 NASM 替代品。
 
 ## 5. 编码实例与答辩要点
 
@@ -100,3 +101,7 @@ done:  hlt
 
 
 新增语法的机器码与边界测试见 `tests/segmented.sh`。移位次数只允许 1 或 CL；不支持 MOV CS、POP CS 和多操作数 IMUL。字符串前缀语法为 `rep movsb`、`repe cmpsw`、`repne scasb`，可在前面写段覆盖（例如 `es rep movsw`）。详细语义见 [分段内存与扩展指令](segmented.md)。
+
+## v0.7.0 补充
+
+`int 10h` 发出 `CD 10`，中断向量须为 0–255 的立即数。单字符字面量可用作数值操作数或 DB/DW（例如 `mov al,'H'` → `B0 48`），不支持多字符字符串与转义。详细服务语义见 [虚拟外设](devices.md)，专项测试见 `tests/devices.sh`。

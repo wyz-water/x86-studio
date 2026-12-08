@@ -8,6 +8,7 @@ default rel
 %include "constants.inc"
 
 global cpu_reset, cpu_step
+extern device_reset, device_interrupt
 global v_regs, v_ip, v_flags, v_memory, v_status, v_fault, v_count
 global program_image, program_size
 global v_code_ptr, segmented_mode
@@ -66,7 +67,7 @@ reset_code_base:
     lea rsi, [program_image]
     mov ecx, [program_size]
     rep movsb
-    ret
+    jmp device_reset
 
 ; Fetch from the loaded code region, not from arbitrary host addresses.
 ; Return EAX=byte/word and CF=0, or CF=1 on an invalid fetch.
@@ -317,6 +318,8 @@ decode_extra_flags:
     je op_group45
 
 decode_control:
+    cmp r9d, 0xCD
+    je op_int
     cmp r9d, 0x90
     je step_done
     cmp r9d, 0xF4
@@ -1313,6 +1316,24 @@ op_ret:
 branch_taken:
     add [v_ip], ax
     jmp step_done
+; INT imm8 dispatches a bounded built-in teaching service.
+op_int:
+    call fetch8
+    jc fault_fetch
+    mov edi, eax
+    call device_interrupt
+    test eax, eax
+    jz step_done
+    cmp eax, 2
+    jne fault_service
+    ; Retry the same instruction when the host debugger queues input.
+    mov ax, [v_last_ip]
+    mov [v_ip], ax
+    mov byte [v_status], WAIT_INPUT
+    jmp step_return
+fault_service:
+    mov al, ERR_SERVICE
+    jmp set_fault
 op_hlt:
     mov byte [v_status], HALTED
 step_done:

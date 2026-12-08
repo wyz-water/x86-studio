@@ -79,6 +79,7 @@ mnemonic_table:
     db "cbw",0,0x80,"cwd",0,0x81,"pushf",0,0x82,"popf",0,0x83
     db "cmc",0,0x84,"clc",0,0x85,"stc",0,0x86,"cld",0,0x87,"std",0,0x88
     db "rep",0,0x90,"repe",0,0x90,"repz",0,0x90,"repne",0,0x91,"repnz",0,0x91
+    db "int",0,0xB0
     db "es",0,0xA0,"cs",0,0xA1,"ss",0,0xA2,"ds",0,0xA3
     db 0
 extra_opcodes: db 0x98,0x99,0x9C,0x9D,0xF5,0xF8,0xF9,0xFC,0xFD
@@ -329,6 +330,8 @@ lex_start:
     je lex_end
     cmp al, 59
     je lex_end
+    cmp al, 39
+    je lex_character
     cmp al, ','
     je lex_punct
     cmp al, ':'
@@ -373,6 +376,23 @@ lex_word_end:
     test ecx, ecx
     jz fail_syntax
     add rdi, rcx
+    jmp lex_end
+; Exactly one printable ASCII character in single quotes, case preserved.
+lex_character:
+    mov al, [rsi+1]
+    cmp al, 32
+    jb fail_syntax
+    cmp al, 126
+    ja fail_syntax
+    cmp al, 39
+    je fail_syntax
+    cmp byte [rsi+2], 39
+    jne fail_syntax
+    mov byte [rdi], 39
+    mov [rdi+1], al
+    mov byte [rdi+2], 39
+    add rdi, 3
+    add rsi, 3
     jmp lex_end
 lex_punct:
     mov [rdi], al
@@ -499,6 +519,8 @@ symbol_verify:
 parse_number:
     lea rsi, [tok]
     mov al, [rsi]
+    cmp al, 39
+    je number_character
     cmp al, '0'
     jb number_bad
     cmp al, '9'
@@ -551,6 +573,9 @@ number_accum:
     inc rsi
     cmp rsi, rdi
     jb number_loop
+    ret
+number_character:
+    movzx eax, byte [rsi+1]
     ret
 number_bad:
     mov eax, -1
@@ -885,6 +910,8 @@ immediate_word:
 ; Dispatch by mnemonic family. Encodings deliberately avoid relaxation.
 encode_instruction:
     mov eax, [inst]
+    cmp eax, 0xB0
+    je encode_int
     cmp eax, 0x70
     jae encode_extra
     cmp eax, 0x64
@@ -902,6 +929,15 @@ encode_instruction:
     cmp eax, 0x5f
     jbe encode_branch
     jmp encode_directive
+encode_int:
+    call parse_signed
+    cmp eax, 255
+    ja fail_number
+    push rax
+    mov eax, 0xCD
+    call emit8
+    pop rax
+    jmp emit8
 encode_mov:
     call parse_two
     cmp dword [op1+O_KIND], OP_SEG

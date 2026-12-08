@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.0
+
+- 新增 `devices.asm` 纯汇编虚拟外设模块：80×25 单页 ASCII 文本屏幕、滚屏及光标、256 字节键盘 FIFO。
+- 支持 `INT imm8`（CD imm8）及 INT 10h/16h/20h/21h 的受限教学服务；等待键盘时 IP/COUNT 不变，`k` 注入一行，`r/s` 恢复；记录客体退出码与不支持服务故障 05h。
+- 新增 `k`、`v` 命令、仪表盘 `VGA>` 预览和等待状态、历史等待记录；复位清空屏幕及队列。旧命令保持兼容。
+- 自研汇编器支持单 ASCII 字符字面量与 INT 编码；反汇编同步扩展。新增 bios_hello、dos_greet、keyboard 三个示例及 `docs/devices.md`。
+- 新增 33 组自动化测试，临时 GNU assembler 等价构建通过七套测试；原始 NASM 源码待 WSL/CI 验收。
+- 这是高层软件中断服务模型，不是完整 BIOS/DOS/IRQ；不支持实际 IVT/IRET、B800 映射、真实扫描码或 Unicode。
+
 ## v0.6.0
 
 - 虚拟物理内存扩展到 1 MiB，四个段寄存器、BP 默认 SS、段覆盖、SS:SP 栈及 20 位物理地址回绕。

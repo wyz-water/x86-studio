@@ -1,4 +1,4 @@
-# x86 Studio — v0.6.0 架构设计
+# x86 Studio — v0.7.0 架构设计
 
 ## 1. 边界
 
@@ -55,7 +55,7 @@ flowchart TD
 
 r8 的字节偏移为 `(code & 3) * 2 + (code >> 2)`；r16 的字节偏移为 `code * 2`。例如 AX=1234h 时 AL=34h、AH=12h。写 AH=ABh 后 AX=AB34h。
 
-`v_segs` 按 ES/CS/SS/DS 编码顺序存储四个 word，`v_ip` 为 16 位，`v_flags` 初始 0002h，建模 CF(0)、PF(2)、AF(4)、ZF(6)、SF(7)、DF(10)、OF(11)。TF/IF 可通过 POPF 存储，但当前无中断/陷阱交付。`v_count` 只统计成功执行的指令。`program_image` 保存初始镜像，`v_memory` 为 1 MiB 当前物理内存，`v_code_ptr` 指向初始 CS 的代码基址。
+`v_segs` 按 ES/CS/SS/DS 编码顺序存储四个 word，`v_ip` 为 16 位，`v_flags` 初始 0002h，建模 CF(0)、PF(2)、AF(4)、ZF(6)、SF(7)、DF(10)、OF(11)。TF/IF 可通过 POPF 存储，但当前无硬件中断/陷阱交付（软件 INT 使用虚拟服务）。`v_count` 只统计成功执行的指令。`program_image` 保存初始镜像，`v_memory` 为 1 MiB 当前物理内存，`v_code_ptr` 指向初始 CS 的代码基址。
 
 ## 4. 取指与译码
 
@@ -110,7 +110,7 @@ mod=01 的 disp8 符号扩展，mod=10 的 disp16 按 16 位相加。有效地�
 | E8, C3 | CALL rel16 / RET |
 | 90, F4 | NOP / HLT |
 
-未列出的形式不支持。比如 FF /2（间接 CALL）、/4（间接 JMP）和 /6（内存 PUSH）仍然报告故障；也不支持 C2（RET imm16）、远跳转、远调用、循环移位 ROL/ROR/RCL/RCR、中断或其他未列出的指令。
+未列出的形式不支持。比如 FF /2（间接 CALL）、/4（间接 JMP）和 /6（内存 PUSH）仍然报告故障；也不支持 C2（RET imm16）、远跳转、远调用、循环移位 ROL/ROR/RCL/RCR、完整硬件中断或其他未列出的指令。v0.7.0 支持 CD imm8 的限定软件服务。
 
 ## 6. ALU 与 FLAGS
 
@@ -124,7 +124,7 @@ PUSH/POP 使用 SS:SP 作为逻辑地址，每次移动两个字节，保存/读
 
 ## 8. 调试、故障和验证
 
-READY / HALTED / FAULT 三种状态，故障码区分 opcode、取指、未支持的 ModR/M 扩展、除法错误。`r` 使用 10000 条指令的单次预算；达到预算保留 READY。`m` 由 `read_hex16` 解析 1–4 个十六进制字符，再显示 DS:offset 的 16 个字节；`w` 输入 1–5 位物理地址，直接显示 16 个物理字节。读操作不改变客体状态。
+READY / HALTED / FAULT / WAIT_INPUT 四种状态，故障码区分 opcode、取指、未支持的 ModR/M 扩展、除法错误和非法虚拟中断服务。`r` 使用 10000 条指令的单次预算；达到预算保留 READY。`m` 由 `read_hex16` 解析 1–4 个十六进制字符，再显示 DS:offset 的 16 个字节；`w` 输入 1–5 位物理地址，直接显示 16 个物理字节。读操作不改变客体状态。
 
 原冒烟测试覆盖内置循环、堆栈、分支、复位、加载限制及运行预算。扩展测试使用固定机器码以及新客体示例验证位宽、寻址、ALU、MUL/DIV、故障和内存查看。详见 `tests/extended.sh`。v0.2.0 已在用户 WSL 环境通过原冒烟及扩展测试。v0.3.0 增加汇编器独立测试，当前环境的等价 GNU 汇编构建通过原有及新增测试；本次原始 NASM 编译仍需 WSL/CI 验证。
 
@@ -134,3 +134,7 @@ v0.3.0 已新增 `build/x86asm`：详见 [自研汇编器设计与语法](assemb
 
 
 v0.6.0 同时扩展 CPU、汇编器、反汇编器、调试历史和 TUI，以共享 1 MiB 内存模型并保持原命令兼容。详见 [分段内存与扩展指令](segmented.md)。
+
+## v0.7.0：虚拟中断与外设
+
+CPU 译码 CD imm8 后调用 `devices.asm` 的 `device_interrupt`。虚拟设备维护独立 80×25 文本缓冲区、256 字节键盘 FIFO 和客体退出码。缺键时进入 WAIT_INPUT 并回到原 IP，不计成功指令；注入键盘后恢复 READY。不实现 IVT/IRQ/IRET 或真实 BIOS/DOS。错误服务为故障 05h。详见 [虚拟中断与外设](devices.md)。

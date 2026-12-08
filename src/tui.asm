@@ -7,6 +7,7 @@ global tui_requested, tui_active, tui_watch, tui_draw, tui_detail, tui_leave
 global tui_clear_note, tui_set_note, tui_start_note, tui_end_note
 extern v_regs, v_ip, v_flags, v_memory, v_status, v_fault, v_count, program_size
 extern v_segs, mem_read8, mem_read16, print_segments
+extern device_preview, guest_exited, guest_exit_code
 extern dbg_recent, dbg_has_breakpoint, dbg_resume, break_count, disasm_one
 extern print_z, print_span, print_hex8, print_hex16, print_hex32, capture_start, capture_end
 
@@ -21,14 +22,17 @@ red: db 27,"[1;31m",0
 green: db 27,"[1;32m",0
 nl: db 10,0
 bar: db "-------------------------------------------------------------------------------",0
-app_title: db "x86 STUDIO / v0.6.0 / 8086 DEBUGGER",0
-keys: db "r Run  s Step  x Reset  b Break  m DS mem  w Phys  h Trace  d/u Code  q Quit",0
+app_title: db "x86 STUDIO / v0.7.0 / 8086 DEBUGGER",0
+keys: db "r Run s Step x Reset b Break m Mem w Phys h Trace k Keys v Screen q Quit",0
 code_head: db "01  DISASSEMBLY / from IP",0
 reg_head: db "02  REGISTERS (* changed)",0
 legend: db "> next   * breakpoint   d: full code",0
 mem_head: db "03  MEMORY WATCH / DS:offset / 32 bytes",0
 trace_head: db "04  EXECUTION TRACE / last 2 attempts / h: full history",0
 ready: db "STATUS=READY",0
+waiting: db "STATUS=WAIT_INPUT",0
+exit_short: db " EXIT=",0
+wait_note: db "Guest waiting for input: k queues ASCII line; r/s resumes.",0
 halted: db "STATUS=HALTED",0
 fault: db "STATUS=FAULT ",0
 paused: db "STATUS=BREAKPOINT",0
@@ -193,6 +197,8 @@ tui_draw:
     je draw_fault
     cmp byte [v_status], HALTED
     je draw_halt
+    cmp byte [v_status], WAIT_INPUT
+    je draw_wait
     cmp dword [dbg_resume], -1
     jne draw_paused
     lea rsi, [green]
@@ -204,11 +210,23 @@ draw_paused:
     call print_z
     lea rsi, [paused]
     jmp draw_status
+draw_wait:
+    lea rsi, [changed]
+    call print_z
+    lea rsi, [waiting]
+    jmp draw_status
 draw_halt:
     lea rsi, [green]
     call print_z
     lea rsi, [halted]
-    jmp draw_status
+    call print_z
+    cmp byte [guest_exited], 0
+    je draw_status_end
+    lea rsi, [exit_short]
+    call print_z
+    movzx eax, byte [guest_exit_code]
+    call print_hex8
+    jmp draw_status_end
 draw_fault:
     lea rsi, [red]
     call print_z
@@ -273,7 +291,10 @@ code_next_mark:
     cmp r13d, 5
     jne code_other
     cmp byte [v_status], READY
+    je code_mark_current
+    cmp byte [v_status], WAIT_INPUT
     jne code_other
+code_mark_current:
     lea rsi, [current]
     call print_z
     lea rsi, [arrow]
@@ -627,6 +648,11 @@ trace_end:
     lea rsi, [note]
     jmp print_note
 default_note:
+    cmp byte [v_status], WAIT_INPUT
+    jne default_fault_note
+    lea rsi, [wait_note]
+    jmp print_note
+default_fault_note:
     cmp byte [v_status], FAULT
     jne print_hint
     lea rsi, [fault_note]
@@ -638,6 +664,10 @@ print_note:
     lea rsi, [normal]
     call print_z
     mov edi, 22
+    mov esi, 1
+    call tui_move
+    call device_preview
+    mov edi, 23
     mov esi, 1
     call tui_move
     pop r15

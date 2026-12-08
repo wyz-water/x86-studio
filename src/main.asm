@@ -6,6 +6,7 @@ default rel
 
 global _start
 extern cpu_reset
+extern device_keys, device_show, guest_exited, guest_exit_code
 extern dbg_init, dbg_reset, dbg_step, dbg_toggle, dbg_list, dbg_clear, dbg_history
 extern dbg_run_begin, dbg_check_break, dbg_resume
 extern disasm_one, disasm_list
@@ -17,11 +18,12 @@ extern mem_read8, mem_read16, physical_address, print_hex20, read_hex20, print_s
 extern print_z, print_hex8, print_hex16, print_hex32, read_command, read_hex16
 
 section .rodata
-banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.6.0",10,0
+banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.7.0",10,0
 help_text: db "s = step | r = run | x = reset | m = memory | q = quit",10
            db "d = disassemble IP | u = disassemble address | b = toggle breakpoint",10
            db "l = list breakpoints | c = clear breakpoints | h = history",10
-           db "t = dashboard | p = plain mode | w = physical memory",10,0
+           db "t = dashboard | p = plain mode | w = physical memory",10
+           db "k = queue guest keyboard input | v = virtual display",10,0
 prompt: db "x86> ",0
 separator: db 10,"------------------------------------------------------------",10,0
 register_names:
@@ -36,12 +38,17 @@ count_text: db "COUNT=",0
 next_text: db "NEXT: ",0
 stack_text: db "STACK[SP]=",0
 status_ready: db "STATUS=READY",10,0
+status_wait: db "STATUS=WAIT_INPUT (k: queue input, r/s: continue)",10,0
+keys_good_note: db "Keyboard input queued. r/s: continue guest execution.",0
+keys_bad_note: db "Invalid input or keyboard FIFO full; no bytes queued.",0
+exit_code_text: db "GUEST EXIT CODE=",0
 status_halt: db "STATUS=HALTED",10,0
 status_fault: db "STATUS=FAULT  ",0
 err_opcode: db "unsupported opcode",10,0
 err_fetch: db "instruction fetch outside loaded code",10,0
 err_modrm: db "unsupported ModR/M extension",10,0
 err_divide: db "divide error (zero divisor or quotient overflow)",10,0
+err_service: db "unsupported or invalid virtual BIOS/DOS service",10,0
 err_unknown: db "unknown guest fault",10,0
 err_load: db "Error: cannot load a nonempty binary of at most 32768 bytes.",10,0
 usage: db "Usage: ./build/x86studio [--tui] [--segmented] [program.bin]",10,0
@@ -238,6 +245,10 @@ command_loop:
     je do_dashboard
     cmp al, 'p'
     je do_plain
+    cmp al, 'k'
+    je do_keys
+    cmp al, 'v'
+    je do_video
     test al, al
     jnz unknown_command
     cmp byte [tui_active], 0
@@ -255,6 +266,20 @@ do_plain:
     call tui_leave
     mov byte [tui_requested], 0
     jmp refresh
+do_keys:
+    call tui_detail
+    call device_keys
+    test eax, eax
+    lea rsi, [keys_good_note]
+    jnz keys_note
+    lea rsi, [keys_bad_note]
+keys_note:
+    call tui_set_note
+    jmp refresh
+do_video:
+    call tui_detail
+    call device_show
+    jmp command_loop
 do_step:
     call tui_clear_note
     mov dword [dbg_resume], -1
@@ -428,11 +453,25 @@ show_state:
     je show_halted
     cmp byte [v_status], FAULT
     je show_fault
+    cmp byte [v_status], WAIT_INPUT
+    je show_wait
     lea rsi, [status_ready]
+    call print_z
+    jmp show_registers
+show_wait:
+    lea rsi, [status_wait]
     call print_z
     jmp show_registers
 show_halted:
     lea rsi, [status_halt]
+    call print_z
+    cmp byte [guest_exited], 0
+    je show_registers
+    lea rsi, [exit_code_text]
+    call print_z
+    movzx eax, byte [guest_exit_code]
+    call print_hex8
+    lea rsi, [newline]
     call print_z
     jmp show_registers
 show_fault:
@@ -446,6 +485,8 @@ show_fault:
     je show_modrm_error
     cmp byte [v_fault], ERR_DIVIDE
     je show_divide_error
+    cmp byte [v_fault], ERR_SERVICE
+    je show_service_error
     lea rsi, [err_unknown]
     jmp print_fault
 show_opcode_error:
@@ -459,6 +500,9 @@ show_modrm_error:
     jmp print_fault
 show_divide_error:
     lea rsi, [err_divide]
+    jmp print_fault
+show_service_error:
+    lea rsi, [err_service]
 print_fault:
     call print_z
 
@@ -555,7 +599,10 @@ show_state_end:
     lea rsi, [newline]
     call print_z
     cmp byte [v_status], READY
+    je show_next_instruction
+    cmp byte [v_status], WAIT_INPUT
     jne show_state_return
+show_next_instruction:
     movzx edi, word [v_ip]
     cmp edi, [program_size]
     jae show_state_return

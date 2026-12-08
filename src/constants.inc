@@ -20,11 +20,13 @@
 %define READY 0
 %define HALTED 1
 %define FAULT 2
+%define WAIT_INPUT 3
 
 %define ERR_OPCODE 1
 %define ERR_FETCH 2
 %define ERR_MODRM 3
 %define ERR_DIVIDE 4
+%define ERR_SERVICE 5
 
 %define ARITH_MASK 0x08D5
 %define INCDEC_MASK 0x08D4

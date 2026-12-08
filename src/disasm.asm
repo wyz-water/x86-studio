@@ -74,6 +74,7 @@ mnemonics:
     db "STC",0,0,0,0,0
     db "CLD",0,0,0,0,0
     db "STD",0,0,0,0,0
+    db "INT",0,0,0,0,0
 opcode_table:
     db 1, 0, 1, 0, 1, 0, 1, 0, 2, 0, 2, 0, 14, 12, 14, 13 ; 00h
     db 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 14, 12, 0, 0 ; 08h
@@ -100,7 +101,7 @@ opcode_table:
     db 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8 ; B0h
     db 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8, 3, 8 ; B8h
     db 0, 0, 0, 0, 0, 0, 5, 20, 0, 0, 0, 0, 10, 8, 10, 8 ; C0h
-    db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; C8h
+    db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 17, 64, 0, 0, 0, 0 ; C8h
     db 16, 42, 16, 42, 16, 42, 16, 42, 0, 0, 0, 0, 0, 0, 0, 0 ; D0h
     db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; D8h
     db 0, 0, 0, 0, 6, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; E0h
@@ -317,7 +318,16 @@ d_opcode_no_rep:
     je d_seg_mov
     cmp ecx, 16
     je d_shift
+    cmp ecx, 17
+    je d_interrupt
     jmp d_bad
+d_interrupt:
+    call d_get8
+    jc d_bad
+    mov [d_imm], eax
+    mov dword [d_width], 0
+    mov dword [d_dst], 9
+    jmp d_done
 d_seg_stack:
     mov eax, [d_op]
     shr eax, 3

@@ -2,9 +2,9 @@
 
 **基于 x86 汇编语言的虚拟处理器与可视化调试系统**
 
-> 汇编语言课程设计 · v0.6.0 — 1 MiB 分段内存与扩展指令集
+> 汇编语言课程设计 · v0.7.0 — 虚拟中断、屏幕与键盘
 
-x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级模拟器和独立的两遍扫描汇编器 `x86asm`，并提供机器码反汇编、客体断点、执行历史及彩色 ANSI 终端仪表盘。宿主为 x86-64 Linux（或 Windows WSL2）。客体机器码由模拟器逐条取指、译码和执行，不作为宿主本机代码运行。
+x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级模拟器和独立的两遍扫描汇编器 `x86asm`，并提供机器码反汇编、客体断点、执行历史及彩色 ANSI 终端仪表盘、教学型 BIOS/DOS 中断与虚拟外设。宿主为 x86-64 Linux（或 Windows WSL2）。客体机器码由模拟器逐条取指、译码和执行，不作为宿主本机代码运行。
 
 ## 快速开始
 
@@ -27,6 +27,27 @@ VS Code 可安装微软 WSL 扩展，在 WSL 环境打开本项目并使用内�
 建议将 VS Code 终端面板拉大到至少 **80 列 × 24 行**。仪表盘使用 ANSI 控制序列分区绘制，显示当前 IP 反汇编、断点标记、16/8 位寄存器、四个段寄存器、FLAGS、32 字节内存监视、栈顶和最新两条执行记录。黄色 `*` 标识最近一次执行尝试改变的寄存器或 FLAGS；`>` 为下一条指令，红色 `*` 为断点。
 
 启动后输入 `b`、`0006`、`r`、`s`（每项回车）体验断点和寄存器高亮。`m` 后输入地址可切换内存监视区域。`d/u/h/l/w` 打开详细文本视图，`t` 回到仪表盘，`p` 返回普通模式；窗口过小时自动回退。所有命令仍需按 Enter，无 raw 模式或功能键依赖。详见 [彩色终端界面设计](docs/tui.md)。
+
+## v0.7.0：虚拟中断与交互式客体程序
+
+新模块 `src/devices.asm` 在纯汇编 CPU 上模拟部分 INT 10h（文本屏幕）、INT 16h（键盘）、INT 21h（字符/字符串 I/O、退出）以及 INT 20h（退出）。虚拟屏幕为 80×25 ASCII 字符缓冲区，键盘为 256 字节 FIFO。客体读取空队列时进入 `WAIT_INPUT`，保持 IP 和 COUNT 不变，返回调试器命令界面。
+
+```bash
+make
+./build/x86asm examples/dos_greet.asm build/greet.bin
+./build/x86studio --tui --segmented build/greet.bin
+```
+
+依次输入 `r`、`v`、`k`、`Student`、`r`、`v`（每项回车）。第一次运行在键盘输入处停下；`k` 将 ASCII 行及回车放入客体键盘队列，再 `r` 继续。`v` 显示：
+
+```text
+Name: Student
+Hello, Student
+```
+
+客体退出码为 00h，宿主仍在调试界面，可用 `t` 回到仪表盘，`h` 查看执行记录，`x` 复位（清空屏幕和键盘），`q` 退出。仪表盘底部新增 `VGA>` 屏幕预览和队列字节数。另有 `bios_hello.asm`、`keyboard.asm` 两个示例。详细的服务号、寄存器、FIFO 和屏幕语义见 [虚拟中断与外设设计](docs/devices.md)。
+
+这不是完整 BIOS/DOS：不支持实际中断向量表、IRQ、IRET、VGA 映射或操作系统装载；键盘仅支持 ASCII，屏幕不支持彩色属性/图形模式。未实现的服务会报告故障，不会调用真实宿主 BIOS/DOS。自研汇编器新增 `INT imm8` 和单 ASCII 字符字面量（如 `mov al,'H'`）。
 
 ## v0.6.0：分段内存实验
 
@@ -60,8 +81,8 @@ make self-examples
 | 命令 | 功能 |
 | --- | --- |
 | `s` | 单步执行一条客体指令 |
-| `r` | 连续运行（直至断点、HLT、故障或达到 10000 条指令预算） |
-| `x` | 恢复原始程序镜像、复位 CPU、清空历史（保留断点） |
+| `r` | 连续运行（直至断点、等待键盘、HLT、故障或达到 10000 条指令预算） |
+| `x` | 恢复原始程序镜像、复位 CPU、清空历史/屏幕/键盘（保留断点） |
 | `m` | 输入 1–4 位十六进制偏移，查看 DS:offset 的 16 字节；仪表盘设置 32 字节监视 |
 | `w` | 输入 1–5 位十六进制物理地址，查看 16 字节（物理地址按 20 位回绕） |
 | `d` | 从当前 IP 反汇编最多 8 条指令 |
@@ -72,6 +93,8 @@ make self-examples
 | `h` | 查看最近 32 次执行尝试的历史 |
 | `t` | 请求/刷新彩色仪表盘 |
 | `p` | 返回普通文本模式 |
+| `k` | 输入一行 ASCII 到客体键盘 FIFO（末尾附 CR） |
+| `v` | 查看完整虚拟文本屏幕、光标位置及队列长度 |
 | `q` | 退出 |
 
 每条命令按 Enter 确认。`m` 后另起一行输入地址，例如 `2000`，不加 `0x`。地址及内存数据均为十六进制。`m` 的偏移跨越 FFFFh 时按 16 位回绕，`w` 跨越 FFFFFh 时按 20 位回绕。内存查看不会改变客体状态。
@@ -142,7 +165,7 @@ nasm -f bin examples/factorial.asm -o build/factorial-nasm.bin
 
 两种汇编器可能选择不同但等价的指令编码，因此机器码长度不一定相同。自研汇编器使用固定编码策略，不做跳转松弛或立即数缩短优化。详情见 [自研汇编器设计与语法](docs/assembler.md)。
 
-代码从偏移 0000h 运行；未支持 ELF/EXE/COM 装载语义、操作系统启动或客体系统调用。
+代码从偏移 0000h 运行；未支持 ELF/EXE/COM 装载语义、操作系统启动或通用客体系统调用；仅实现文档列出的教学型 BIOS/DOS 服务。
 
 ## 已实现功能
 
@@ -165,7 +188,9 @@ nasm -f bin examples/factorial.asm -o build/factorial-nasm.bin
 - [x] 10 组伪终端及回退测试
 - [x] SHL/SHR/SAR、方向标志、PUSHF/POPF、MOVS/CMPS/STOS/LODS/SCAS 和 REP/REPE/REPNE
 - [x] 41 组分段内存与扩展指令集测试
-- [ ] 虚拟中断、屏幕与键盘外设（后续版本）
+- [x] INT 10h/16h/20h/21h 教学服务、80×25 屏幕、256 字节键盘 FIFO、WAIT_INPUT 与客体退出码
+- [x] 单 ASCII 字符字面量及 INT 机器码生成/反汇编
+- [x] 33 组虚拟设备专项测试
 
 ### 指令支持范围
 
@@ -186,8 +211,9 @@ nasm -f bin examples/factorial.asm -o build/factorial-nasm.bin
 | 转移 | JMP, 16 种 Jcc, LOOP | JMP rel8/rel16；Jcc/LOOP rel8 |
 | 子程序 | CALL, RET | 近 CALL rel16；无立即数近 RET |
 | 控制 | NOP, HLT, STC, CLC, CMC, STD, CLD | 无操作数 |
+| 软件中断 | INT | CD imm8，受限虚拟 BIOS/DOS 服务 |
 
-当前仍为教学型 8086 子集：不支持远跳转/远调用、修改 CS、完整中断、外设或现代 x86 模式。CS 在启动时选择并保持固定，客体代码加载上限仍为 32768 字节；取指限于该 CS 的最初加载范围。数据写入可覆盖代码（自修改代码）。除算术标志外新增 DF；POPF 可保存 TF/IF 位但当前不触发硬件中断或陷阱。未定义标志采用文档中的确定性约定。REP 整条指令一次完成，COUNT 加一；不模拟硬件时钟、流水线或 REP 期间的中断。
+当前仍为教学型 8086 子集：不支持远跳转/远调用、修改 CS、完整硬件中断/真实外设或现代 x86 模式。软件 INT 仅支持文档规定的教学服务。CS 在启动时选择并保持固定，客体代码加载上限仍为 32768 字节；取指限于该 CS 的最初加载范围。数据写入可覆盖代码（自修改代码）。除算术标志外新增 DF；POPF 可保存 TF/IF 位但当前不触发硬件中断或陷阱。未定义标志采用文档中的确定性约定。REP 整条指令一次完成，COUNT 加一；不模拟硬件时钟、流水线或 REP 期间的中断。
 
 ## 测试与调试
 
@@ -205,6 +231,7 @@ PASS: all 37 assembler tests
 PASS: all 13 debugger test groups
 PASS: all 10 TUI test groups
 PASS: all 41 segmented/extended ISA test groups
+PASS: all 33 virtual device test groups
 ```
 
 空文件和超大文件会被测试脚本故意传入，测试现在捕获并检查预期错误信息。扩展测试覆盖高低字节别名、溢出和进位、全部有效地址组合、正负位移、小端序跨界写入、立即数、逻辑和乘除法、除法故障、子程序、循环、跳转、截断指令、内存查看及新增示例。
@@ -217,7 +244,9 @@ PASS: all 41 segmented/extended ISA test groups
 
 新增 `tests/segmented.sh` 的 41 组测试，覆盖分段初始化、物理地址别名、BP/SS、栈和物理边界、段覆盖、自修改代码、符号乘除、FLAGS、移位、字符串、异常编码、汇编器诊断和伪终端。原有四套非 TUI 测试保持，TUI 测试更新版本号、命令帮助与 DS 监视标题。
 
-**验证说明：** 本版基于 v0.5.0 发布包，当前生成环境未安装 NASM。使用临时 GNU assembler Intel 语法转换后的等价宿主构建、独立 GNU 16 位客体汇编与自研汇编器通过全部六套测试。原 NASM 源码尚需在 WSL/CI 执行 `make clean && make test` 原生验收。
+`tests/devices.sh` 增加 33 组测试，覆盖虚拟屏幕、键盘、等待与恢复、退出码、FIFO 边界和复位、字符字面量、分段字符串、服务异常及 TUI。
+
+**验证说明：** 本版基于 v0.6.0 发布包，当前生成环境未安装 NASM。使用临时 GNU assembler Intel 语法转换后的等价宿主构建、独立 GNU 16 位客体汇编与自研汇编器通过全部七套测试。原 NASM 源码尚需在 WSL/CI 执行 `make clean && make test` 原生验收。
 
 宿主源码调试：
 
@@ -246,7 +275,8 @@ x86-studio/
 │   ├── assembler.md
 │   ├── debugger.md
 │   ├── tui.md
-│   └── segmented.md
+│   ├── segmented.md
+│   └── devices.md
 ├── examples/
 │   ├── branch.asm
 │   ├── flags.asm
@@ -257,12 +287,16 @@ x86-studio/
 │   ├── strings.asm
 │   ├── signed.asm
 │   ├── segstack.asm
-│   └── sum.asm
+│   ├── sum.asm
+│   ├── bios_hello.asm
+│   ├── dos_greet.asm
+│   └── keyboard.asm
 ├── src/
 │   ├── assembler.asm
 │   ├── constants.inc
 │   ├── cpu.asm
 │   ├── debugger.asm
+│   ├── devices.asm
 │   ├── disasm.asm
 │   ├── io.asm
 │   ├── main.asm
@@ -273,7 +307,8 @@ x86-studio/
     ├── assembler.sh
     ├── debugger.sh
     ├── tui.sh
-    └── segmented.sh
+    ├── segmented.sh
+    └── devices.sh
 ```
 
 ## 版本路线

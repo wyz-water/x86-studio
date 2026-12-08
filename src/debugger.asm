@@ -36,6 +36,7 @@ hist_reg: db " AX=",0," CX=",0," DX=",0," BX=",0," SP=",0," BP=",0," SI=",0," DI
 hist_segs: db " ES=",0," CS=",0," SS=",0," DS=",0
 hist_flags: db " FLAGS=",0
 hist_arrow: db "->",0
+hist_wait: db " WAIT_INPUT",0
 hist_halt: db " HALTED",0
 hist_fault: db " FAULT=",0
 newline: db 10,0
@@ -349,6 +350,8 @@ dbg_hist_no_flags:
     lea rsi, [hist_none]
     call print_z
 dbg_hist_status:
+    cmp byte [r12+46], WAIT_INPUT
+    je dbg_hist_wait
     cmp byte [r12+46], HALTED
     je dbg_hist_halted
     cmp byte [r12+46], FAULT
@@ -357,6 +360,10 @@ dbg_hist_status:
     call print_z
     movzx eax, byte [r12+47]
     call print_hex8
+    jmp dbg_hist_end_line
+dbg_hist_wait:
+    lea rsi, [hist_wait]
+    call print_z
     jmp dbg_hist_end_line
 dbg_hist_halted:
     lea rsi, [hist_halt]
