@@ -8,16 +8,17 @@ global _start
 extern cpu_reset, cpu_step
 extern v_regs, v_ip, v_flags, v_memory, v_status, v_fault, v_count
 extern program_image, program_size
-extern print_z, print_hex8, print_hex16, print_hex32, read_command
+extern print_z, print_hex8, print_hex16, print_hex32, read_command, read_hex16
 
 section .rodata
-banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.1.0",10,0
-help_text: db "s = step | r = run | x = reset | q = quit",10,0
+banner: db 10,"x86 STUDIO | Pure assembly 8086-subset emulator | v0.2.0",10,0
+help_text: db "s = step | r = run | x = reset | m = memory | q = quit",10,0
 prompt: db "x86> ",0
 separator: db 10,"------------------------------------------------------------",10,0
 register_names:
     db "AX=",0,"CX=",0,"DX=",0,"BX=",0
     db "SP=",0,"BP=",0,"SI=",0,"DI=",0
+byte_names: db "AL=",0,"AH=",0,"CL=",0,"CH=",0,"DL=",0,"DH=",0,"BL=",0,"BH=",0
 space: db "  ",0
 newline: db 10,0
 ip_text: db "IP=",0
@@ -30,11 +31,16 @@ status_halt: db "STATUS=HALTED",10,0
 status_fault: db "STATUS=FAULT  ",0
 err_opcode: db "unsupported opcode",10,0
 err_fetch: db "instruction fetch outside loaded code",10,0
-err_modrm: db "unsupported ModR/M addressing mode",10,0
+err_modrm: db "unsupported ModR/M extension",10,0
+err_divide: db "divide error (zero divisor or quotient overflow)",10,0
 err_unknown: db "unknown guest fault",10,0
 err_load: db "Error: cannot load a nonempty binary of at most 32768 bytes.",10,0
 usage: db "Usage: ./build/x86studio [program.bin]",10,0
 limit_text: db "Run budget reached (10000 instructions); execution paused.",10,0
+address_prompt: db "Address (hex 0000-FFFF): ",0
+address_error: db "Invalid address; enter 1-4 hex digits.",10,0
+mem_text: db "MEM[",0
+mem_close: db "]: ",0
 bye: db "Goodbye.",10,0
 
 ; Built-in program: sum 5+4+3+2+1, then transfer result via stack.
@@ -136,6 +142,8 @@ command_loop:
     je do_step
     cmp al, 'r'
     je do_run
+    cmp al, 'm'
+    je do_memory
     cmp al, 'x'
     je do_reset
     test al, al
@@ -146,6 +154,35 @@ command_loop:
 do_step:
     call cpu_step
     jmp refresh
+do_memory:
+    lea rsi, [address_prompt]
+    call print_z
+    call read_hex16
+    jc memory_invalid
+    mov r12d, eax
+    lea rsi, [mem_text]
+    call print_z
+    mov eax, r12d
+    call print_hex16
+    lea rsi, [mem_close]
+    call print_z
+    mov r13d, 16
+    lea r14, [v_memory]
+memory_loop:
+    movzx eax, byte [r14 + r12]
+    call print_hex8
+    lea rsi, [space]
+    call print_z
+    inc r12w
+    dec r13d
+    jnz memory_loop
+    lea rsi, [newline]
+    call print_z
+    jmp command_loop
+memory_invalid:
+    lea rsi, [address_error]
+    call print_z
+    jmp command_loop
 do_reset:
     call cpu_reset
     jmp refresh
@@ -196,6 +233,8 @@ show_fault:
     je show_fetch_error
     cmp byte [v_fault], ERR_MODRM
     je show_modrm_error
+    cmp byte [v_fault], ERR_DIVIDE
+    je show_divide_error
     lea rsi, [err_unknown]
     jmp print_fault
 show_opcode_error:
@@ -206,6 +245,9 @@ show_fetch_error:
     jmp print_fault
 show_modrm_error:
     lea rsi, [err_modrm]
+    jmp print_fault
+show_divide_error:
+    lea rsi, [err_divide]
 print_fault:
     call print_z
 
@@ -232,6 +274,23 @@ reg_line_end:
     call print_z
     jmp show_reg_loop
 reg_last:
+    lea rsi, [newline]
+    call print_z
+    xor r12d, r12d
+    lea r13, [byte_names]
+show_byte_regs:
+    mov rsi, r13
+    call print_z
+    movzx eax, byte [r14 + r12]
+    call print_hex8
+    inc r12d
+    add r13, 4
+    cmp r12d, 8
+    je byte_regs_done
+    lea rsi, [space]
+    call print_z
+    jmp show_byte_regs
+byte_regs_done:
     lea rsi, [newline]
     call print_z
 

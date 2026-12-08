@@ -19,6 +19,7 @@
 %define ERR_OPCODE 1
 %define ERR_FETCH 2
 %define ERR_MODRM 3
+%define ERR_DIVIDE 4
 
 %define ARITH_MASK 0x08D5
 %define INCDEC_MASK 0x08D4

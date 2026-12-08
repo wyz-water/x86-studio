@@ -35,7 +35,7 @@ output=$(printf 'r\nq\n' | "$exe" build/examples/branch.bin)
 expect 'AX=0000  CX=0000  DX=0007  BX=0003'
 expect 'FLAGS=0046'
 
-printf '\377' > "$tmp/opcode.bin"
+printf '\140' > "$tmp/opcode.bin"
 output=$(printf 'r\nq\n' | "$exe" "$tmp/opcode.bin")
 expect 'STATUS=FAULT  unsupported opcode'
 expect 'IP=0000'
@@ -45,9 +45,10 @@ output=$(printf 's\nq\n' | "$exe" "$tmp/truncated.bin")
 expect 'STATUS=FAULT  instruction fetch outside loaded code'
 expect 'IP=0000'
 
-printf '\211\006\000\020' > "$tmp/modrm.bin"
+# C7 /1 is unsupported; memory operands themselves are now supported.
+printf '\307\310\000\020' > "$tmp/modrm.bin"
 output=$(printf 's\nq\n' | "$exe" "$tmp/modrm.bin")
-expect 'STATUS=FAULT  unsupported ModR/M addressing mode'
+expect 'STATUS=FAULT  unsupported ModR/M extension'
 expect 'IP=0000'
 
 printf '\353\376' > "$tmp/loop.bin"
@@ -56,15 +57,18 @@ expect 'Run budget reached'
 expect 'IP=0000  FLAGS=0002  COUNT=00002710'
 
 : > "$tmp/empty.bin"
-if "$exe" "$tmp/empty.bin" </dev/null; then
+if output=$("$exe" "$tmp/empty.bin" </dev/null); then
     echo 'FAIL: empty program accepted' >&2
     exit 1
 fi
+expect 'Error: cannot load a nonempty binary'
 dd if=/dev/zero of="$tmp/large.bin" bs=32769 count=1 2>/dev/null
-if "$exe" "$tmp/large.bin" </dev/null; then
+if output=$("$exe" "$tmp/large.bin" </dev/null); then
     echo 'FAIL: oversized program accepted' >&2
     exit 1
 fi
+
+expect 'Error: cannot load a nonempty binary'
 
 # Exercise both direction-bit encodings and carry preservation by INC/DEC.
 # MOV AX,FFFF; MOV BX,1; ADD AX,BX (03 C3); INC BX; DEC BX;

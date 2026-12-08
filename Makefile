@@ -26,6 +26,7 @@ run: all
 
 test: all
 	sh tests/smoke.sh
+	sh tests/extended.sh
 
 clean:
 	rm -rf $(BUILD)

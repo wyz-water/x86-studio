@@ -78,24 +78,26 @@ fetch_fail:
     stc
     ret
 
-; Fetch -> decode -> execute -> update guest architectural state.
-; Faults retain the starting IP; unsupported instructions are not executed.
+; Operand descriptors: 0..7 = encoded register, 10000h | offset = memory.
+; 20000h = immediate (value in r10d). Width r14d: 0=byte, 1=word.
+; Host callee-saved rbx and r12-r15 are saved for every active step.
 cpu_step:
     cmp byte [v_status], READY
-    jne step_return
+    jne inactive_return
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
     mov ax, [v_ip]
     mov [v_last_ip], ax
     call fetch8
     jc fault_fetch
-    mov r9d, eax                   ; opcode
-
-    cmp al, 0xB8
-    jb decode_other
-    cmp al, 0xBF
-    jbe op_mov_imm
-decode_other:
+    mov r9d, eax
+    mov r14d, eax
+    and r14d, 1
     cmp al, 0x40
-    jb decode_binary
+    jb decode_alu
     cmp al, 0x47
     jbe op_inc
     cmp al, 0x4F
@@ -104,112 +106,581 @@ decode_other:
     jbe op_push
     cmp al, 0x5F
     jbe op_pop
+    cmp al, 0xB0
+    jb decode_other
+    cmp al, 0xBF
+    jbe op_mov_imm
+    jmp decode_other
 
-decode_binary:
-    cmp al, 0x89
-    je op_reg_reg
-    cmp al, 0x8B
-    je op_reg_reg
-    cmp al, 0x01
-    je op_reg_reg
-    cmp al, 0x03
-    je op_reg_reg
-    cmp al, 0x29
-    je op_reg_reg
-    cmp al, 0x2B
-    je op_reg_reg
-    cmp al, 0x39
-    je op_reg_reg
-    cmp al, 0x3B
-    je op_reg_reg
-    cmp al, 0x31
-    je op_reg_reg
-    cmp al, 0x33
-    je op_reg_reg
-    cmp al, 0xEB
-    je op_rel8
-    cmp al, 0x74
-    je op_rel8
-    cmp al, 0x75
-    je op_rel8
-    cmp al, 0x72
-    je op_rel8
-    cmp al, 0x73
-    je op_rel8
-    cmp al, 0x90
+decode_alu:
+    and eax, 7
+    cmp eax, 5
+    ja fault_opcode
+    mov r15d, r9d
+    shr r15d, 3
+    test r9b, 4
+    jnz op_acc_imm
+    jmp op_binary_modrm
+
+decode_other:
+    cmp r9d, 0x80
+    je op_group1
+    cmp r9d, 0x81
+    je op_group1
+    cmp r9d, 0x83
+    je op_group1
+    cmp r9d, 0x84
+    je op_test
+    cmp r9d, 0x85
+    je op_test
+    cmp r9d, 0x88
+    jb decode_control
+    cmp r9d, 0x8B
+    jbe op_mov_modrm
+    cmp r9d, 0xA0
+    jb decode_control
+    cmp r9d, 0xA3
+    jbe op_moffs
+    cmp r9d, 0xA8
+    je op_test_acc
+    cmp r9d, 0xA9
+    je op_test_acc
+    cmp r9d, 0xC6
+    je op_mov_rm_imm
+    cmp r9d, 0xC7
+    je op_mov_rm_imm
+    cmp r9d, 0xF6
+    je op_group3
+    cmp r9d, 0xF7
+    je op_group3
+    cmp r9d, 0xFE
+    je op_group45
+    cmp r9d, 0xFF
+    je op_group45
+
+decode_control:
+    cmp r9d, 0x90
     je step_done
-    cmp al, 0xF4
+    cmp r9d, 0xF4
     je op_hlt
+    cmp r9d, 0x70
+    jb decode_near
+    cmp r9d, 0x7F
+    jbe op_rel8
+decode_near:
+    cmp r9d, 0xEB
+    je op_rel8
+    cmp r9d, 0xE2
+    je op_loop
+    cmp r9d, 0xE8
+    je op_near
+    cmp r9d, 0xE9
+    je op_near
+    cmp r9d, 0xC3
+    je op_ret
     jmp fault_opcode
 
-op_mov_imm:
-    mov r8d, r9d
-    and r8d, 7
-    call fetch16
-    jc fault_fetch
-    lea rsi, [v_regs]
-    mov [rsi + r8*2], ax
-    jmp step_done
+fetch_width:
+    test r14d, r14d
+    jnz fetch16
+    jmp fetch8
 
-; Both direction-bit encodings are supported, with ModR/M.mod = 11 only.
-op_reg_reg:
+; Decode all four 8086 ModR/M modes. CF=1 only on truncated input.
+; r12d = r/m descriptor, r13d = reg field. Segment bases are flat (zero).
+decode_modrm:
+    call fetch8
+    jc modrm_fail
+    mov r13d, eax
+    shr r13d, 3
+    and r13d, 7
+    mov r12d, eax
+    and r12d, 7
+    mov r8d, eax
+    shr r8d, 6
+    cmp r8d, 3
+    je modrm_ok
+    test r8d, r8d
+    jnz ea_table
+    cmp r12d, 6
+    jne ea_table
+    call fetch16
+    jc modrm_fail
+    mov r12d, eax
+    jmp ea_done
+ea_table:
+    lea rdx, [v_regs]
+    cmp r12d, 4
+    jae ea_single
+    mov ax, [rdx + REG_BX*2]
+    test r12b, 2
+    jz ea_index
+    mov ax, [rdx + REG_BP*2]
+ea_index:
+    test r12b, 1
+    jnz ea_di
+    add ax, [rdx + REG_SI*2]
+    jmp ea_base_done
+ea_di:
+    add ax, [rdx + REG_DI*2]
+    jmp ea_base_done
+ea_single:
+    cmp r12d, 4
+    je ea_si_only
+    cmp r12d, 5
+    je ea_di_only
+    cmp r12d, 6
+    je ea_bp_only
+    mov ax, [rdx + REG_BX*2]
+    jmp ea_base_done
+ea_si_only:
+    mov ax, [rdx + REG_SI*2]
+    jmp ea_base_done
+ea_di_only:
+    mov ax, [rdx + REG_DI*2]
+    jmp ea_base_done
+ea_bp_only:
+    mov ax, [rdx + REG_BP*2]
+ea_base_done:
+    movzx r12d, ax
+    cmp r8d, 1
+    je ea_disp8
+    cmp r8d, 2
+    je ea_disp16
+    jmp ea_done
+ea_disp8:
+    call fetch8
+    jc modrm_fail
+    movsx eax, al
+    jmp ea_add_disp
+ea_disp16:
+    call fetch16
+    jc modrm_fail
+ea_add_disp:
+    add r12w, ax
+ea_done:
+    or r12d, 0x10000
+modrm_ok:
+    clc
+    ret
+modrm_fail:
+    stc
+    ret
+
+; EDI = operand descriptor. EAX = value, zero-extended on reads.
+; These helpers preserve the saved instruction operands and r10d immediate.
+read_operand:
+    test edi, 0x10000
+    jnz read_mem
+    lea rdx, [v_regs]
+    test r14d, r14d
+    jnz read_word_reg
+    mov ecx, edi
+    and edi, 3
+    shr ecx, 2
+    lea ecx, [ecx + edi*2]
+    movzx eax, byte [rdx + rcx]
+    ret
+read_word_reg:
+    movzx eax, word [rdx + rdi*2]
+    ret
+read_mem:
+    movzx ecx, di
+    lea rdx, [v_memory]
+    movzx eax, byte [rdx + rcx]
+    test r14d, r14d
+    jz read_done
+    inc cx
+    mov ah, [rdx + rcx]
+read_done:
+    ret
+
+write_operand:
+    test edi, 0x10000
+    jnz write_mem
+    lea rdx, [v_regs]
+    test r14d, r14d
+    jnz write_word_reg
+    mov ecx, edi
+    and edi, 3
+    shr ecx, 2
+    lea ecx, [ecx + edi*2]
+    mov [rdx + rcx], al
+    ret
+write_word_reg:
+    mov [rdx + rdi*2], ax
+    ret
+write_mem:
+    movzx ecx, di
+    lea rdx, [v_memory]
+    mov [rdx + rcx], al
+    test r14d, r14d
+    jz write_done
+    inc cx
+    mov [rdx + rcx], ah
+write_done:
+    ret
+
+op_mov_imm:
+    mov r14d, r9d
+    shr r14d, 3
+    and r14d, 1
+    mov r12d, r9d
+    and r12d, 7
+    mov r15d, 8
+    jmp immediate_width
+op_acc_imm:
+    xor r12d, r12d
+    jmp immediate_width
+op_test_acc:
+    mov r15d, 9
+    jmp op_acc_imm
+op_mov_rm_imm:
+    call decode_modrm
+    jc fault_fetch
+    test r13d, r13d
+    jnz fault_modrm
+    mov r15d, 8
+    jmp immediate_width
+op_group1:
+    call decode_modrm
+    jc fault_fetch
+    mov r15d, r13d
+    cmp r9d, 0x83
+    jne immediate_width
     call fetch8
     jc fault_fetch
-    mov ecx, eax
-    and ecx, 0xC0
-    cmp ecx, 0xC0
-    jne fault_modrm
-    mov r8d, eax
-    and r8d, 7                    ; r/m field
-    shr eax, 3
-    and eax, 7
-    mov r10d, eax                 ; reg field
+    movsx eax, al
+    jmp immediate_ready
+immediate_width:
+    call fetch_width
+    jc fault_fetch
+immediate_ready:
+    mov r10d, eax
+    mov r13d, 0x20000
+    jmp binary_exec
+op_mov_modrm:
+    mov r15d, 8
+    jmp op_binary_modrm
+op_test:
+    mov r15d, 9
+    call decode_modrm
+    jc fault_fetch
+    jmp binary_exec
+op_binary_modrm:
+    call decode_modrm
+    jc fault_fetch
     test r9b, 2
-    jz operands_ready
-    xchg r8d, r10d               ; direction bit: reg is destination
-operands_ready:
-    lea rsi, [v_regs]
-    mov ax, [rsi + r8*2]
-    mov dx, [rsi + r10*2]
-    and r9d, 0xFD                 ; normalize direction variants
-    cmp r9d, 0x89
-    je reg_mov
-    cmp r9d, 0x01
-    je reg_add
-    cmp r9d, 0x29
-    je reg_sub
-    cmp r9d, 0x39
-    je reg_cmp
-    ; XOR: AF is architecturally undefined; this model clears it.
-    xor ax, dx
-    pushfq
-    pop rdx
-    and dx, 0x08C5
-    jmp arithmetic_write
-reg_mov:
-    mov [rsi + r8*2], dx
+    jz binary_exec
+    xchg r12d, r13d
+    jmp binary_exec
+op_moffs:
+    call fetch16
+    jc fault_fetch
+    or eax, 0x10000
+    mov r12d, eax
+    xor r13d, r13d
+    test r9b, 2
+    jnz moffs_ready
+    xchg r12d, r13d
+moffs_ready:
+    mov r15d, 8
+    jmp binary_exec
+
+; Operation IDs match group-1 /reg encoding; 8=MOV, 9=TEST.
+binary_exec:
+    mov edi, r12d
+    call read_operand
+    mov ebx, eax
+    cmp r13d, 0x20000
+    je binary_imm
+    mov edi, r13d
+    call read_operand
+    jmp binary_values
+binary_imm:
+    mov eax, r10d
+binary_values:
+    mov edx, eax
+    mov eax, ebx
+    cmp r15d, 8
+    je binary_mov
+    test r14d, r14d
+    jz alu_byte
+    jmp alu_word
+binary_mov:
+    mov eax, edx
+    mov edi, r12d
+    call write_operand
     jmp step_done
-reg_add:
+alu_byte:
+    cmp r15d, 0
+    je alu_byte_add
+    cmp r15d, 1
+    je alu_byte_or
+    cmp r15d, 2
+    je alu_byte_adc
+    cmp r15d, 3
+    je alu_byte_sbb
+    cmp r15d, 4
+    je alu_byte_and
+    cmp r15d, 5
+    je alu_byte_sub
+    cmp r15d, 6
+    je alu_byte_xor
+    cmp r15d, 7
+    je alu_byte_cmp
+    jmp alu_byte_test
+alu_byte_add:
+    add al, dl
+    pushfq
+    pop rbx
+    jmp binary_write
+alu_byte_or:
+    or al, dl
+    pushfq
+    pop rbx
+    and bx, 0x08C5
+    jmp binary_write
+alu_byte_adc:
+    bt word [v_flags], 0
+    adc al, dl
+    pushfq
+    pop rbx
+    jmp binary_write
+alu_byte_sbb:
+    bt word [v_flags], 0
+    sbb al, dl
+    pushfq
+    pop rbx
+    jmp binary_write
+alu_byte_and:
+    and al, dl
+    pushfq
+    pop rbx
+    and bx, 0x08C5
+    jmp binary_write
+alu_byte_sub:
+    sub al, dl
+    pushfq
+    pop rbx
+    jmp binary_write
+alu_byte_xor:
+    xor al, dl
+    pushfq
+    pop rbx
+    and bx, 0x08C5
+    jmp binary_write
+alu_byte_cmp:
+    cmp al, dl
+    pushfq
+    pop rbx
+    jmp binary_flags
+alu_byte_test:
+    test al, dl
+    pushfq
+    pop rbx
+    and bx, 0x08C5
+    jmp binary_flags
+alu_word:
+    cmp r15d, 0
+    je alu_word_add
+    cmp r15d, 1
+    je alu_word_or
+    cmp r15d, 2
+    je alu_word_adc
+    cmp r15d, 3
+    je alu_word_sbb
+    cmp r15d, 4
+    je alu_word_and
+    cmp r15d, 5
+    je alu_word_sub
+    cmp r15d, 6
+    je alu_word_xor
+    cmp r15d, 7
+    je alu_word_cmp
+    jmp alu_word_test
+alu_word_add:
     add ax, dx
     pushfq
-    pop rdx
-    jmp arithmetic_write
-reg_sub:
+    pop rbx
+    jmp binary_write
+alu_word_or:
+    or ax, dx
+    pushfq
+    pop rbx
+    and bx, 0x08C5
+    jmp binary_write
+alu_word_adc:
+    bt word [v_flags], 0
+    adc ax, dx
+    pushfq
+    pop rbx
+    jmp binary_write
+alu_word_sbb:
+    bt word [v_flags], 0
+    sbb ax, dx
+    pushfq
+    pop rbx
+    jmp binary_write
+alu_word_and:
+    and ax, dx
+    pushfq
+    pop rbx
+    and bx, 0x08C5
+    jmp binary_write
+alu_word_sub:
     sub ax, dx
     pushfq
-    pop rdx
-    jmp arithmetic_write
-reg_cmp:
+    pop rbx
+    jmp binary_write
+alu_word_xor:
+    xor ax, dx
+    pushfq
+    pop rbx
+    and bx, 0x08C5
+    jmp binary_write
+alu_word_cmp:
     cmp ax, dx
     pushfq
-    pop rdx
-    jmp arithmetic_flags
-arithmetic_write:
-    mov [rsi + r8*2], ax
-arithmetic_flags:
-    and dx, ARITH_MASK
+    pop rbx
+    jmp binary_flags
+alu_word_test:
+    test ax, dx
+    pushfq
+    pop rbx
+    and bx, 0x08C5
+    jmp binary_flags
+
+binary_write:
+    mov edi, r12d
+    call write_operand
+binary_flags:
+    and bx, ARITH_MASK
     and word [v_flags], 0xF72A
-    or [v_flags], dx
+    or [v_flags], bx
+    jmp step_done
+
+; FE/FF /0 and /1: register or memory INC/DEC. Other extensions unsupported.
+op_group45:
+    call decode_modrm
+    jc fault_fetch
+    cmp r13d, 1
+    ja fault_modrm
+    mov edi, r12d
+    call read_operand
+    test r14d, r14d
+    jz incdec_byte
+    test r13d, r13d
+    jnz dec_word_rm
+    inc ax
+    jmp incdec_capture
+dec_word_rm:
+    dec ax
+    jmp incdec_capture
+incdec_byte:
+    test r13d, r13d
+    jnz dec_byte_rm
+    inc al
+    jmp incdec_capture
+dec_byte_rm:
+    dec al
+incdec_capture:
+    pushfq
+    pop rbx
+    mov edi, r12d
+    call write_operand
+    and bx, INCDEC_MASK
+    and word [v_flags], 0xF72B
+    or [v_flags], bx
+    jmp step_done
+
+; F6/F7: TEST /0, NOT /2, NEG /3, MUL /4, DIV /6.
+op_group3:
+    call decode_modrm
+    jc fault_fetch
+    test r13d, r13d
+    jz group3_test
+    cmp r13d, 2
+    je group3_unary
+    cmp r13d, 3
+    je group3_unary
+    cmp r13d, 4
+    je group3_mul
+    cmp r13d, 6
+    je group3_div
+    jmp fault_modrm
+group3_test:
+    mov r15d, 9
+    jmp immediate_width
+group3_unary:
+    mov edi, r12d
+    call read_operand
+    cmp r13d, 2
+    je group3_not
+    test r14d, r14d
+    jz neg_byte
+    neg ax
+    jmp neg_capture
+neg_byte:
+    neg al
+neg_capture:
+    pushfq
+    pop rbx
+    jmp binary_write
+group3_not:
+    not eax
+    mov edi, r12d
+    call write_operand
+    jmp step_done
+group3_mul:
+    mov edi, r12d
+    call read_operand
+    mov edx, eax
+    test r14d, r14d
+    jz mul_byte
+    movzx eax, word [v_regs + REG_AX*2]
+    imul eax, edx
+    mov [v_regs + REG_AX*2], ax
+    shr eax, 16
+    mov [v_regs + REG_DX*2], ax
+    jmp mul_flags
+mul_byte:
+    movzx eax, byte [v_regs + REG_AX*2]
+    imul eax, edx
+    mov [v_regs + REG_AX*2], ax
+    shr eax, 8
+mul_flags:
+    ; Only CF/OF are defined for unsigned MUL; preserve the other flags.
+    and word [v_flags], 0xF7FE
+    test eax, eax
+    jz step_done
+    or word [v_flags], 0x0801
+    jmp step_done
+group3_div:
+    mov edi, r12d
+    call read_operand
+    test eax, eax
+    jz fault_divide
+    mov ecx, eax
+    test r14d, r14d
+    jz div_byte
+    movzx eax, word [v_regs + REG_DX*2]
+    shl eax, 16
+    mov ax, [v_regs + REG_AX*2]
+    xor edx, edx
+    div ecx
+    cmp eax, 0xFFFF
+    ja fault_divide
+    mov [v_regs + REG_AX*2], ax
+    mov [v_regs + REG_DX*2], dx
+    jmp step_done
+div_byte:
+    movzx eax, word [v_regs + REG_AX*2]
+    xor edx, edx
+    div ecx
+    cmp eax, 0xFF
+    ja fault_divide
+    mov [v_regs + REG_AX*2], al
+    mov [v_regs + REG_AX*2 + 1], dl
     jmp step_done
 
 op_inc:
@@ -262,43 +733,115 @@ op_pop:
     mov [rsi + r9*2], ax           ; POP SP writes the popped value
     jmp step_done
 
+; Relative branches. Evaluate the guest flag bits; host FLAGS are not guest FLAGS.
 op_rel8:
     call fetch8
     jc fault_fetch
     movsx eax, al
     cmp r9d, 0xEB
     je branch_taken
-    cmp r9d, 0x74
-    je branch_z
-    cmp r9d, 0x75
-    je branch_nz
-    cmp r9d, 0x72
-    je branch_c
-    test word [v_flags], 1
-    jz branch_taken                ; JNC
-    jmp step_done
-branch_z:
-    test word [v_flags], 0x40
+    movzx edx, word [v_flags]
+    ; r8 = condition index, low bit inverts the base predicate.
+    mov r8d, r9d
+    and r8d, 15
+    mov ecx, r8d
+    shr ecx, 1
+    cmp ecx, 0
+    je cond_o
+    cmp ecx, 1
+    je cond_c
+    cmp ecx, 2
+    je cond_z
+    cmp ecx, 3
+    je cond_be
+    cmp ecx, 4
+    je cond_s
+    cmp ecx, 5
+    je cond_p
+    ; SF xor OF
+    mov ecx, edx
+    shr ecx, 4
+    xor ecx, edx
+    and ecx, 0x80
+    cmp r8d, 14
+    jb cond_finish
+    and edx, 0x40
+    or ecx, edx
+    jmp cond_finish
+cond_o:
+    and edx, 0x800
+    jmp cond_value
+cond_c:
+    and edx, 1
+    jmp cond_value
+cond_z:
+    and edx, 0x40
+    jmp cond_value
+cond_be:
+    and edx, 0x41
+    jmp cond_value
+cond_s:
+    and edx, 0x80
+    jmp cond_value
+cond_p:
+    and edx, 4
+cond_value:
+    mov ecx, edx
+cond_finish:
+    test ecx, ecx
+    setnz cl
+    and r8d, 1
+    xor cl, r8b
+    test cl, cl
     jnz branch_taken
     jmp step_done
-branch_nz:
-    test word [v_flags], 0x40
-    jz branch_taken
+op_loop:
+    call fetch8
+    jc fault_fetch
+    movsx eax, al
+    dec word [v_regs + REG_CX*2]
+    jnz branch_taken
     jmp step_done
-branch_c:
-    test word [v_flags], 1
-    jz step_done
+op_near:
+    call fetch16
+    jc fault_fetch
+    cmp r9d, 0xE9
+    je branch_taken
+    ; CALL pushes IP of the following instruction, not the target.
+    mov dx, [v_ip]
+    movzx ecx, word [v_regs + REG_SP*2]
+    sub cx, 2
+    mov [v_regs + REG_SP*2], cx
+    lea rsi, [v_memory]
+    mov [rsi + rcx], dl
+    inc cx
+    mov [rsi + rcx], dh
+    jmp branch_taken
+op_ret:
+    movzx ecx, word [v_regs + REG_SP*2]
+    lea rdx, [v_memory]
+    mov al, [rdx + rcx]
+    inc cx
+    mov ah, [rdx + rcx]
+    inc cx
+    mov [v_regs + REG_SP*2], cx
+    mov [v_ip], ax
+    jmp step_done
 branch_taken:
     add [v_ip], ax
     jmp step_done
-
 op_hlt:
     mov byte [v_status], HALTED
 step_done:
     inc dword [v_count]
 step_return:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+inactive_return:
     ret
-
 fault_opcode:
     mov al, ERR_OPCODE
     jmp set_fault
@@ -307,11 +850,14 @@ fault_fetch:
     jmp set_fault
 fault_modrm:
     mov al, ERR_MODRM
+    jmp set_fault
+fault_divide:
+    mov al, ERR_DIVIDE
 set_fault:
     mov [v_fault], al
     mov byte [v_status], FAULT
     mov ax, [v_last_ip]
     mov [v_ip], ax
-    ret
+    jmp step_return
 
 section .note.GNU-stack noalloc noexec nowrite progbits

@@ -1,7 +1,7 @@
 ; Minimal stdout and stdin utilities using Linux x86-64 syscalls.
 bits 64
 default rel
-global print_z, print_hex8, print_hex16, print_hex32, read_command
+global print_z, print_hex8, print_hex16, print_hex32, read_command, read_hex16
 
 section .rodata
 hex_digits: db "0123456789ABCDEF"
@@ -85,6 +85,61 @@ input_eof:
     mov byte [command], 'q'
 input_done:
     mov al, [command]
+    ret
+
+; Read a line of 1..4 hexadecimal digits, allowing CR before LF.
+; Invalid or overlong input is drained. EAX=value, CF=0; invalid CF=1.
+read_hex16:
+    xor r8d, r8d
+    xor r9d, r9d
+    xor r10d, r10d
+hex_read_char:
+    xor eax, eax
+    xor edi, edi
+    lea rsi, [input_byte]
+    mov edx, 1
+    syscall
+    test rax, rax
+    jle hex_input_end
+    mov al, [input_byte]
+    cmp al, 10
+    je hex_input_end
+    cmp al, 13
+    je hex_read_char
+    cmp r9d, 4
+    jae hex_bad
+    cmp al, '0'
+    jb hex_bad
+    cmp al, '9'
+    jbe hex_decimal
+    or al, 0x20
+    cmp al, 'a'
+    jb hex_bad
+    cmp al, 'f'
+    ja hex_bad
+    sub al, 'a'-10
+    jmp hex_accumulate
+hex_decimal:
+    sub al, '0'
+hex_accumulate:
+    movzx eax, al
+    shl r8d, 4
+    or r8d, eax
+    inc r9d
+    jmp hex_read_char
+hex_bad:
+    mov r10d, 1
+    jmp hex_read_char
+hex_input_end:
+    test r10d, r10d
+    jnz hex_input_fail
+    test r9d, r9d
+    jz hex_input_fail
+    mov eax, r8d
+    clc
+    ret
+hex_input_fail:
+    stc
     ret
 
 section .note.GNU-stack noalloc noexec nowrite progbits
