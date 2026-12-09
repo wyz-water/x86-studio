@@ -1,13 +1,14 @@
 'use strict';
 const {app,BrowserWindow,ipcMain,dialog,Menu} = require('electron');
 const fs=require('node:fs/promises');const path=require('node:path');const {Engine}=require('./bridge.cjs');
-const root=path.resolve(__dirname,'..');
+// The portable bundle keeps a writable engine directory next to its executable.
+const root=app.isPackaged?path.resolve(process.resourcesPath,'..','engine'):path.resolve(__dirname,'..');
 let win,engine=new Engine(root),busy=false,closing=false,closeRequested=false;
 function handle(channel,fn){ipcMain.handle(channel,async(event,...args)=>{if(!win||event.sender!==win.webContents||event.senderFrame?.frameTreeNodeId!==win.webContents.mainFrame.frameTreeNodeId)throw new Error('Invalid IPC sender');if(busy)throw new Error('正在处理上一项操作。');busy=true;try{return await fn(...args);}finally{busy=false;if(closeRequested&&!closing)win.close();}});}
 async function readSource(file){const data=await fs.readFile(file);if(data.length>262144||! /^[\x09\x0a\x0d\x20-\x7e]*$/.test(data.toString('latin1')))throw new Error('仅支持 256 KiB 内的 ASCII 汇编源码。');return {name:path.basename(file),source:data.toString('ascii')};}
 app.whenReady().then(()=>{
   Menu.setApplicationMenu(null);
-  win=new BrowserWindow({width:1440,height:950,minWidth:980,minHeight:680,backgroundColor:'#10161e',title:'x86 Studio · Assembly Workbench',webPreferences:{preload:path.join(__dirname,'preload.js'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
+  win=new BrowserWindow({width:1440,height:950,minWidth:980,minHeight:680,backgroundColor:'#10161e',title:'x86 Studio 1.0.0 · Assembly Workbench',icon:path.join(__dirname,'assets','icon.png'),webPreferences:{preload:path.join(__dirname,'preload.js'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());
   handle('studio:init',async()=>({examples:(await fs.readdir(path.join(root,'examples'))).filter(n=>/^[a-zA-Z0-9_-]+\.asm$/.test(n)).sort(),platform:process.platform}));
   handle('studio:example',async name=>{if(typeof name!=='string'||! /^[a-zA-Z0-9_-]+\.asm$/.test(name))throw new Error('无效示例名');return readSource(path.join(root,'examples',name));});

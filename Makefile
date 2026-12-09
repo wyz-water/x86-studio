@@ -49,6 +49,7 @@ test: all self-examples
 	sh tests/devices.sh
 	sh tests/ide.sh
 	sh tests/advanced.sh
+	sh tests/labs.sh
 
 clean:
 	rm -rf $(BUILD)

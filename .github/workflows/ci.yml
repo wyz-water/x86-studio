@@ -16,4 +16,4 @@ jobs:
         with:
           node-version: '22'
       - name: Desktop adapter integration tests (no Electron download)
-        run: node --test desktop/bridge.test.cjs
+        run: node --test desktop/bridge.test.cjs desktop/release.test.cjs

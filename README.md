@@ -2,9 +2,31 @@
 
 **基于 x86 汇编语言的虚拟处理器与可视化调试系统**
 
-> 汇编语言课程设计 · v0.10.0 — 桌面可视化工作台（核心 v0.9.0）
+> 汇编语言课程设计 · v1.0.0 正式交付版（兼容核心 v0.9.0）
 
 x86 Studio 使用纯 NASM x86-64 汇编实现一个教学用的 8086 指令级模拟器、共享的两遍扫描汇编器 `x86asm` 和一体化源码编辑/构建/调试环境，并提供机器码反汇编、客体断点、执行历史及彩色 ANSI 终端仪表盘、教学型 BIOS/DOS 中断与虚拟外设。宿主为 x86-64 Linux（或 Windows WSL2）。客体机器码由模拟器逐条取指、译码和执行，不作为宿主本机代码运行。
+
+## v1.0.0 快速入口
+
+**Windows 已有 v0.10.0 环境：** 覆盖新版文件后，退出旧程序并双击 `launch-desktop.vbs`（免命令行窗口）。双击 `create-desktop-shortcut.vbs` 创建带专属图标的桌面快捷方式。初次安装仍使用 `launch-desktop.cmd` 下载 Electron；不需要 HTTP 后端或数据库。
+
+**便携 EXE：** 在 Windows x64 双击 `package-win.cmd`，生成 `desktop/dist/x86-studio-win-x64/x86 Studio.exe`。应保留整个目录，不可只复制 EXE。便携版包含 Electron 运行时和汇编源码；运行时仍需要已经配置好的 WSL2、NASM、binutils、make，首次启动自动构建核心。请放在可写的 Windows 磁盘目录，勿放 Program Files。本发布包只包含源码和打包脚本，不包含已构建的 Windows EXE。
+
+**正式版新增：** 21 个外部示例（其中 12 个精选实验卡片，纯汇编 CLI 内置清单仍为 13 个）、语法高亮、自动缩进与错误行定位、指令手册、实时段寄存器内存地图、物理地址计算、最近 32 次历史的 opcode 统计、专属图标。所有客体执行和调试仍由原 NASM 核心完成。核心版本标识仍为 v0.9.0，产品版本为 v1.0.0。
+
+- [完整桌面操作与打包说明](docs/desktop.md)
+- [综合实验及预期结果](docs/labs.md)
+- [最终验收与答辩演示流程](docs/defense.md)
+- [底层架构说明](docs/architecture.md)
+
+**最终验证命令（WSL）：**
+
+```bash
+make clean && make test
+node --test desktop/bridge.test.cjs desktop/release.test.cjs
+```
+
+如果 WSL 没有 Node，可在 Windows 项目 `desktop` 目录用 `npm test` 验证桥接。当前交付环境用临时 GNU 汇编等价转换构建，原九套测试及 20 组新实验测试、12 组 Node 测试通过，Chromium 内存页面连接真实核心的交互测试通过。原始 NASM 以及 Windows Electron/EXE、VBScript 和原生文件对话框仍需在目标电脑验收。旧版本说明保留为开发历史。
 
 ## 快速开始
 
